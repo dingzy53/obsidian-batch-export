@@ -5,7 +5,8 @@
 
 import { blockMarker } from "./anchors";
 
-const FENCE = /^(`{3,}|~{3,})/;
+/** A backtick fence has no backtick in its info string: "```code```" is inline code. */
+const FENCE = /^(`{3,}(?!.*`)|~{3,})/;
 const CALLOUT_FOLD = /^((?:\s*>)+\s*\[![^\]]+\])[+-](?=\s|$)/;
 
 /** Drop the leading `>` quote markers so a fence inside a callout is recognised. */

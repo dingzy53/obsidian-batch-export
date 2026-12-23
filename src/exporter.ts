@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Component, finishRenderMath } from "obsidian";
 import type { App, TFile } from "obsidian";
-import { createPrintContainer } from "./render/container";
+import { createPrintContainer, type PrintContainer } from "./render/container";
 import { keepShortCallouts } from "./render/keepCallouts";
 import { renderLinkMath } from "./render/linkMath";
 import { postprocess } from "./render/postprocess";
@@ -88,23 +88,26 @@ export async function runExport(
 	request: ExportRequest,
 	reporter: Reporter,
 ): Promise<ExportResult> {
-	const component = new Component();
-	component.load();
 	const obsidianPdf = (app.vault as unknown as { getConfig(key: string): unknown }).getConfig("pdfExportSettings") as
 		| { downscalePercent?: unknown }
 		| undefined;
 	const scale = resolveScale(settings.scalePercent, obsidianPdf?.downscalePercent);
-	const container = createPrintContainer(settings, scale);
-	const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "batch-export-"));
+	// These two can fail, so they run before anything that needs cleaning up.
 	await fsp.mkdir(path.dirname(request.outPath), { recursive: true });
+	const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "batch-export-"));
 	const previousTitle = document.title;
-	document.body.addClass("batch-export-printing");
-	document.documentElement.addClass("batch-export-printing");
+	const component = new Component();
+	let container: PrintContainer | undefined;
 	const check = (): void => {
 		if (reporter.cancelled) throw new CancelledError();
 	};
 
 	try {
+		component.load();
+		container = createPrintContainer(settings, scale);
+		document.body.addClass("batch-export-printing");
+		document.documentElement.addClass("batch-export-printing");
+
 		const toRender: NoteToRender[] = [
 			...request.notes.map((n) => ({ ...n, appendix: false })),
 			...request.appendix.map((n) => ({ ...n, appendix: true })),
@@ -235,7 +238,7 @@ export async function runExport(
 		document.title = previousTitle;
 		document.body.removeClass("batch-export-printing");
 		document.documentElement.removeClass("batch-export-printing");
-		container.dispose();
+		container?.dispose();
 		component.unload();
 		await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
 		await fsp.rm(`${request.outPath}.part`, { force: true }).catch(() => undefined);
