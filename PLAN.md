@@ -1,6 +1,8 @@
 # PLAN: folded callouts and export cleanup (batch-export)
 
-> Branch: `fix/inline-fences-and-export-cleanup` (from `main`) · Date: 2026-12-23 · Status: Planned. Nothing is implemented or tested yet.
+> Branch: `fix/inline-fences-and-export-cleanup` (from `main`) · Date: 2026-12-23 · Status: Implemented. All local checks and the full `test:e2e` pass (Linux).
+>
+> Still open: comparing the page count of one folder before and after.
 >
 > The finished QA audit plan is preserved in git history.
 
@@ -8,8 +10,8 @@
 
 | # | Problem | Severity | Evidence |
 |---|---|---|---|
-| 1 | After a line such as ` ```code``` `, folded callouts can stay folded in the PDF | Medium: missing content | Reproduced (text step only) |
-| 2 | A failed start leaves a print container and a temp folder behind | Low | Code reading |
+| 1 | After a line such as ` ```code``` `, folded callouts are rendered folded | Low: the text is still printed | Reproduced in Obsidian |
+| 2 | A failed start leaves a print container and a temp folder behind, and can break the next export | Medium | Reproduced in Obsidian |
 | 3 | A failed E2E run is not retried | Low: CI only | Run history |
 
 ## Findings
@@ -22,11 +24,11 @@
 
 **Effect:** callout headers are skipped until the next bare fence line, or to the end of the note if there is none. A real code block further down then has its opening line ignored and its closing line taken as the end.
 
-**Still to confirm:** whether the callout's body is really missing from the PDF. `AGENTS.md` notes that Obsidian's print CSS opens callouts, which may hide this bug in practice. Export one note by hand before choosing the release-note wording. The parser is wrong either way.
+**Confirmed in Obsidian 1.13.4 and 1.15.1:** with the old parser the callout is folded in the print container, but **its text is still in the PDF**. A fold is an inline `display: none`, and Obsidian's print CSS overrides it. So no content was lost. What may remain is a page-break effect: `keepShortCallouts` measures the folded height on screen, so a long callout may be treated as short enough to keep on one page (from reading).
 
 ### 2. Setup runs outside the `try` (`src/exporter.ts:91-107`)
 
-**Exists:** yes, from reading. The component, the print container and the scratch folder are created at lines 91-98, `mkdir` for the output folder runs at line 99, and the `try` starts at line 107.
+**Exists:** yes, reproduced in Obsidian: the container is left behind, and the next export in the same session did not finish within the test limit. The component, the print container and the scratch folder are created at lines 91-98, `mkdir` for the output folder runs at line 99, and the `try` starts at line 107.
 
 **Cause:** the cleanup is in a `finally` that is not active yet. `mkdtemp` can fail when the temp folder is full or read-only. `mkdir` fails when the output path is not writable, or when part of it is a file.
 
@@ -58,7 +60,7 @@ Keep `permissions: actions: write`; it already covers reading runs. Keep the tim
 
 **Not changed:** the `check` job in `e2e.yml` crashes with `KeyError: 'abandoned'` on such a run, inside the third-party `alls-green` action. The run is red either way, which is correct.
 
-**Verify:** after merging, start the check by hand (add `workflow_dispatch:` to its triggers) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
+**Verify:** after merging, start the check by hand (it now has a `workflow_dispatch` trigger) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
 
 ## Fix design
 
@@ -92,16 +94,16 @@ try {
 }
 ```
 
-Inside the `try`, bind the container to a `const` after creating it, so the closures passed to later steps keep a defined type.
+No extra `const` for the container is needed: no closure uses it, so TypeScript narrows it after the assignment.
 
 Keep the order of the remaining cleanup, and keep removing `<outPath>.part`.
 
 ## Order of work
 
-1. `[ ]` Export one note by hand to settle the open question in finding 1.
-2. `[ ]` A, with tests.
-3. `[ ]` B.
-4. `[ ]` CI workflow.
+1. `[x]` Settle whether finding 1 loses content: it does not.
+2. `[x]` A, with tests.
+3. `[x]` B, with an E2E case.
+4. `[x]` CI workflow. Its decisions were tested against simulated runs; check its log after merging.
 
 ## Tests to add
 

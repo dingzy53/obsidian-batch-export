@@ -31,6 +31,24 @@ describe("unfoldCallouts", () => {
 		expect(unfoldCallouts(s)).toBe("````\n```\n> [!a]- x\n````\n~~~\n> [!b]- y\n~~~\n> [!c] z");
 	});
 
+	it("does not read inline code in triple backticks as an opening fence", () => {
+		expect(unfoldCallouts("```code```\n\n> [!note]- X\n> body")).toBe("```code```\n\n> [!note] X\n> body");
+	});
+
+	it("does the same for inline code inside a quote", () => {
+		expect(unfoldCallouts("> ```code```\n>\n> > [!note]- X\n> > body")).toBe("> ```code```\n>\n> > [!note] X\n> > body");
+	});
+
+	it("still protects a real fence below inline code in triple backticks", () => {
+		const s = "```code```\n\n```md\n> [!a]- keep me\n```\n> [!b]- change me";
+		expect(unfoldCallouts(s)).toBe("```code```\n\n```md\n> [!a]- keep me\n```\n> [!b] change me");
+	});
+
+	it("opens a tilde fence with a backtick in its info string", () => {
+		const s = "~~~ a`b\n> [!a]- keep me\n~~~\n> [!b]- change me";
+		expect(unfoldCallouts(s)).toBe("~~~ a`b\n> [!a]- keep me\n~~~\n> [!b] change me");
+	});
+
 	it("keeps CRLF line endings", () => {
 		expect(unfoldCallouts("> [!a]- t\r\n> x\r\n")).toBe("> [!a] t\r\n> x\r\n");
 	});
