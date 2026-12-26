@@ -22,3 +22,12 @@ export function validOutput(value: string): boolean {
 	return nativeAbsolute(value) && path.extname(value).toLowerCase() === ".pdf"
 		&& path.basename(value).slice(0, -4).trim().length > 0 && !value.endsWith(path.sep);
 }
+
+export function exportFailure(error: unknown): string {
+	const detail = error instanceof Error ? error.message : String(error);
+	const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+	if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+		return `Close the PDF in other apps or choose a writable destination. ${detail}`;
+	}
+	return detail;
+}

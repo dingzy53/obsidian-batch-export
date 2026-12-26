@@ -5,7 +5,7 @@ import { isSameOrder } from "./collect/order";
 import { CancelledError, runExport, type ExportRequest, type ExportResult } from "./exporter";
 import { BatchExportSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, mergeSettings, type BatchExportSettings } from "./settingsModel";
-import { saveDirectory, validOutput } from "./output";
+import { exportFailure, saveDirectory, validOutput } from "./output";
 import { Progress } from "./ui/progress";
 import { SelectModal, type Selection } from "./ui/SelectModal";
 import { SummaryModal } from "./ui/SummaryModal";
@@ -75,7 +75,7 @@ export default class BatchExportPlugin extends Plugin {
 				const file = this.app.workspace.getActiveFile();
 				const folder = file?.parent;
 				if (!folder || folder.isRoot()) {
-					new Notice("Open a note that lives in a folder first.");
+					new Notice("Open a note in a subfolder. The vault root cannot be exported here.");
 					return;
 				}
 				void this.openChecklist(folder);
@@ -219,7 +219,7 @@ export default class BatchExportPlugin extends Plugin {
 				new Notice("Export canceled.");
 			} else {
 				console.error("[batch-export] Export failed.", error);
-				new Notice(`Export failed: ${error instanceof Error ? error.message : String(error)}`, 10000);
+				new Notice(`Export failed: ${exportFailure(error)}`, 10000);
 			}
 		} finally {
 			this.progress?.close();

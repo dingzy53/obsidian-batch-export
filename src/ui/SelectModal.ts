@@ -251,7 +251,7 @@ export class SelectModal extends Modal {
 			const row = el.createDiv({ cls: `be-row ${state}` });
 
 			const head = row.createDiv({ cls: "be-row-head" });
-			const drag = head.createSpan({ cls: "be-drag-handle", attr: { "aria-label": "Drag to reorder", title: "Drag to reorder" } });
+			const drag = head.createSpan({ cls: "be-drag-handle", attr: { "aria-hidden": "true", title: "Drag to reorder" } });
 			setIcon(drag, "grip-vertical");
 			const cb = head.createEl("input", { type: "checkbox" });
 			cb.id = `be-note-${index}`;
@@ -295,7 +295,7 @@ export class SelectModal extends Modal {
 			const open = this.expanded.has(note.path);
 			const chevron = head.createEl("button", {
 				cls: "be-chevron", text: open ? "▾" : "▸",
-				attr: { "aria-label": `Links in ${note.title}`, "aria-expanded": String(open) },
+				attr: { "aria-label": `Links in ${note.title}`, "aria-expanded": String(open), title: open ? "Hide links" : "Show links" },
 			});
 			chevron.onclick = () => {
 				if (this.expanded.has(note.path)) this.expanded.delete(note.path);

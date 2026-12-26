@@ -121,7 +121,7 @@ export async function runExport(
 			container.root,
 			component,
 			toRender,
-			(done, total, title) => reporter.set(`Rendering ${done + 1}/${total}: ${title}`),
+			(done, total, title) => reporter.set(done === total ? "Rendered notes" : `Rendering ${done + 1}/${total}: ${title}`),
 			reporter.signal,
 			timeoutMs,
 		);
@@ -261,8 +261,14 @@ export async function runExport(
 		doc.title = previousTitle;
 		doc.body.removeClass("batch-export-printing");
 		doc.documentElement.removeClass("batch-export-printing");
-		container?.dispose();
-		component.unload();
-		await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+		try {
+			container?.dispose();
+		} finally {
+			try {
+				component.unload();
+			} finally {
+				await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+			}
+		}
 	}
 }

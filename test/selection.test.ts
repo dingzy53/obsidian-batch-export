@@ -2,7 +2,7 @@ import { join, posix, win32 } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { nativeAbsolute, saveDirectory, validOutput } from "../src/output";
+import { exportFailure, nativeAbsolute, saveDirectory, validOutput } from "../src/output";
 import { visibleAppendix } from "../src/collect/graph";
 import { isControlKey, mergeSettings } from "../src/settingsModel";
 
@@ -33,6 +33,12 @@ it("reuses only a reachable save directory", async () => {
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+it("explains locked destinations without losing the original error", () => {
+	const err = Object.assign(new Error("rename failed"), { code: "EBUSY" });
+	expect(exportFailure(err)).toMatch(/Close the PDF.*rename failed/);
+	expect(exportFailure(new Error("Missing note"))).toBe("Missing note");
 });
 
 it("excludes stale and frontmatter-only appendix selections", () => {
