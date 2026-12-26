@@ -60,12 +60,32 @@ function objectBody(text: string, offsets: Map<number, number>, id: number): str
 	return end < 0 ? null : text.slice(at + `${id} 0 obj`.length, end);
 }
 
+/** A page may inherit MediaBox through its /Pages ancestors. */
+function pageHeight(text: string, offsets: Map<number, number>, id: number): number | null {
+	const visited = new Set<number>();
+	while (!visited.has(id)) {
+		visited.add(id);
+		const body = objectBody(text, offsets, id);
+		if (!body) break;
+		const box = /\/MediaBox\s*\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]/.exec(body);
+		if (box) {
+			const height = Number(box[4]) - Number(box[2]);
+			return Number.isFinite(height) && height > 0 ? height : null;
+		}
+		if (/\/MediaBox\b/.test(body)) break;
+		const parent = /\/Parent\s+(\d+)\s+0\s+R\b/.exec(body);
+		if (!parent) break;
+		id = Number(parent[1]);
+	}
+	return null;
+}
+
 export function fixNamedDests(input: Buffer, geometry: DestGeometry): FixDestsResult {
 	const text = input.toString("latin1");
 	const unsupported = { pdf: null, reason: "unsupported" } as const;
 
 	const tail = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(text);
-	if (!tail || text.includes("/ObjStm") || text.includes("/Type /XRef")) return unsupported;
+	if (!tail || !Number.isFinite(geometry.scale) || geometry.scale <= 0) return unsupported;
 	const xrefAt = Number(tail[1]);
 	const offsets = readXref(text, xrefAt);
 	if (!offsets) return unsupported;
@@ -74,13 +94,16 @@ export function fixNamedDests(input: Buffer, geometry: DestGeometry): FixDestsRe
 	const trailerEnd = text.indexOf("startxref", trailerAt);
 	const trailer = text.slice(trailerAt + "trailer".length, trailerEnd).trim();
 	// An already-updated file is left alone, which also makes this idempotent.
-	if (!trailer.startsWith("<<") || !trailer.endsWith(">>") || trailer.includes("/Prev")) return unsupported;
+	if (!trailer.startsWith("<<") || !trailer.endsWith(">>") || /\/(?:Prev|XRefStm|Encrypt)\b/.test(trailer)) return unsupported;
 
 	const root = /\/Root (\d+) 0 R/.exec(trailer);
 	const catalog = root ? objectBody(text, offsets, Number(root[1])) : null;
 	if (!catalog) return unsupported;
-	const destsRef = /\/Dests (\d+) 0 R/.exec(catalog);
-	if (!destsRef) return { pdf: null, reason: "no-dests" };
+	const destsRef = /\/Dests\s+(\d+)\s+0\s+R\b/.exec(catalog);
+	if (!destsRef) {
+		if (/\/(?:Dests|Names)\b/.test(catalog)) return unsupported;
+		return { pdf: null, reason: "no-dests" };
+	}
 	const destsId = Number(destsRef[1]);
 	const dests = objectBody(text, offsets, destsId);
 	if (!dests) return unsupported;
@@ -92,18 +115,19 @@ export function fixNamedDests(input: Buffer, geometry: DestGeometry): FixDestsRe
 		const pageId = Number(page);
 		let height = heights.get(pageId);
 		if (height === undefined) {
-			const box = /\/MediaBox\s*\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]/.exec(objectBody(text, offsets, pageId) ?? "");
-			if (!box) return unsupported;
-			height = Number(box[4]) - Number(box[2]);
+			const inherited = pageHeight(text, offsets, pageId);
+			if (inherited === null) return unsupported;
+			height = inherited;
 			heights.set(pageId, height);
 		}
 		const { scale: s, marginTopPt, marginLeftPt } = geometry;
 		const newLeft = marginLeftPt + s * Number(left);
 		const newTop = (1 - s) * height - marginTopPt + s * Number(top);
+		if (gen !== "0" || !Number.isFinite(newLeft) || !Number.isFinite(newTop) || (zoom !== "null" && !Number.isFinite(Number(zoom)))) return unsupported;
 		entries.push(`${name} [${page} ${gen} R /XYZ ${num(newLeft)} ${num(newTop)} ${zoom}]`);
 	}
-	// Every array in the dictionary must be one we understood.
-	if (entries.length === 0 || entries.length !== (dests.match(/\[/g) ?? []).length) return unsupported;
+	// Never drop unknown entries when replacing the destination dictionary.
+	if (entries.length === 0 || dests.replace(ENTRY, "").replace(/\s/g, "") !== "<<>>") return unsupported;
 
 	let out = text.endsWith("\n") ? text : `${text}\n`;
 	const objAt = out.length;

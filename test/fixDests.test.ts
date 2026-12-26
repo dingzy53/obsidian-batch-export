@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { fixNamedDests } from "../src/pdf/fixDests";
 
 /** A minimal PDF with a classic xref table, laid out like Chromium's output. */
-function buildPdf(dests: string | null): Buffer {
+function buildPdf(dests: string | null, catalogExtra = "", inherited = false): Buffer {
 	const objects = [
-		`<</Type /Catalog\n/Pages 2 0 R${dests === null ? "" : "\n/Dests 4 0 R"}>>`,
-		"<</Type /Pages\n/Count 1\n/Kids [3 0 R]>>",
-		"<</Type /Page\n/Parent 2 0 R\n/MediaBox [0 0 600 800]>>",
+		`<</Type /Catalog\n/Pages 2 0 R${catalogExtra}${dests === null ? "" : "\n/Dests 4 0 R"}>>`,
+		`<</Type /Pages\n/Count 1\n/Kids [3 0 R]${inherited ? "\n/MediaBox [0 0 600 800]" : ""}>>`,
+		`<</Type /Page\n/Parent 2 0 R${inherited ? "" : "\n/MediaBox [0 0 600 800]"}>>`,
 		dests ?? "<<>>",
 	];
 	let text = "%PDF-1.7\n";
@@ -50,6 +50,19 @@ describe("fixNamedDests", () => {
 		const entry = new RegExp(`^xref\\n4 1\\n(\\d{10}) 00000 n \\n`).exec(text.slice(startxref));
 		expect(entry).not.toBeNull();
 		expect(text.startsWith("4 0 obj\n<</n0 [3 0 R /XYZ 28 690 0]>>", Number(entry?.[1]))).toBe(true);
+	});
+
+	it("accepts inherited page sizes and stream keywords in ordinary strings", () => {
+		const input = buildPdf("<</n0 [3 0 R /XYZ 10 700 0]>>", "\n/Title (Notes on /ObjStm and /Type /XRef)", true);
+		expect(fixNamedDests(input, geometry).pdf?.toString("latin1")).toContain("/XYZ 28 690 0");
+	});
+
+	it("reports unsupported name trees, inline dictionaries and unrecognized entries", () => {
+		for (const extra of ["\n/Names 4 0 R", "\n/Dests << /foo 3 0 R >>"]) {
+			expect(fixNamedDests(buildPdf(null, extra), geometry)).toEqual({ pdf: null, reason: "unsupported" });
+		}
+		expect(fixNamedDests(buildPdf("<</n0 [3 0 R /XYZ 10 700 0] /other 5 0 R>>"), geometry).pdf).toBeNull();
+		expect(fixNamedDests(buildPdf("<</n0 [3 0 R /XYZ 1.2.3 700 0]>>"), geometry).pdf).toBeNull();
 	});
 
 	it("reports a PDF without named destinations", () => {
