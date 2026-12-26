@@ -330,9 +330,13 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
  */
 function removeTags(section: HTMLElement): void {
 	section.querySelectorAll<HTMLElement>("a.tag").forEach((tag) => {
-		const block = tag.parentElement?.closest<HTMLElement>("p, li");
+		let block = tag.parentElement?.closest<HTMLElement>(`p, li, ${HEADING_SELECTOR}`) ?? null;
 		tag.remove();
-		if (block && section.contains(block) && isEmptyBlock(block)) block.remove();
+		while (block && section.contains(block) && isEmptyBlock(block)) {
+			const parent: HTMLElement | null = block.parentElement;
+			block.remove();
+			block = parent?.matches("ul, ol, li") ? parent : null;
+		}
 	});
 }
 

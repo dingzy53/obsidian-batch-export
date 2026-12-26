@@ -108,3 +108,15 @@ it("resolves relative links through nested embeds and counts missing subpaths se
 	expect(result).toMatchObject({ unresolvedBlocks: 1, unresolvedHeadings: 1, unalignedHeadings: 0, rewrittenLinks: 2 });
 	expect(nested.querySelectorAll('a[href="#n0"]')).toHaveLength(2);
 });
+
+it("prunes tag-only headings and lists but keeps media with tags", () => {
+	const { body, run } = noteFixture();
+	const item = add(add(body, "ul"), "li");
+	const heading = add(body, "h3");
+	const paragraph = add(body, "p");
+	const canvas = add(paragraph, "canvas");
+	for (const el of [add(item, "p"), heading, paragraph]) add(el, "a", "#tag").className = "tag";
+	run(true);
+	expect(body.querySelector("ul, h3, .be-heading, a.tag")).toBeNull();
+	expect(canvas.isConnected).toBe(true);
+});
