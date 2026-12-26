@@ -189,10 +189,13 @@ function structureHeadings(
 		else own.push(heading);
 	}
 
-	const cacheLevels = (app.metadataCache.getFileCache(note.file)?.headings ?? []).map((h: HeadingCache) => h.level);
+	const cached = app.metadataCache.getFileCache(note.file)?.headings ?? [];
 	// Aligned before the duplicate title is removed, so rendered indices stay
 	// those of the cache and a link to the removed heading can be redirected.
-	const cacheToDom = alignHeadings(cacheLevels, own.map(levelOf));
+	const cacheToDom = alignHeadings(
+		cached.map((h) => ({ level: h.level, text: h.heading })),
+		own.map((el) => ({ level: levelOf(el), text: el.getAttribute("data-heading") ?? el.textContent ?? "" })),
+	);
 
 	const titleBlocks = new Set<string>();
 	let titleHeading: number | null = null;

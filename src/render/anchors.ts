@@ -28,7 +28,7 @@ export const BLOCK_MARKER_RE = /BEBLOCK-([A-Za-z0-9-]+?)-END/g;
 
 /** Heading elements deeper than the outline depth are demoted to styled divs. */
 export function isOutlineLevel(level: number, outlineDepth: number): boolean {
-	return level <= outlineDepth;
+	return outlineDepth >= 2 && level <= outlineDepth;
 }
 
 /** Whether a heading of this level is listed on a TOC of the given depth (0 = no TOC, 1 = notes only). */
@@ -66,38 +66,34 @@ export function repeatsTitle(headingText: string, names: string[]): boolean {
 	return text !== "" && names.some((name) => normalizeTitle(name) === text);
 }
 
+interface Heading {
+	level: number;
+	text: string;
+}
+
 /**
- * Map each metadata-cache heading to a rendered heading.
- *
- * Both lists are in document order. When the counts agree the mapping is the
- * identity (the usual case). When they differ (for example headings inside a
- * callout that the cache does not list), fall back to matching, in order, the
- * next unused rendered heading of the same level. Unmatched cache headings
- * map to null.
+ * Prefer a matching title over a heading injected at the same level by a
+ * callout or plugin. Math, links and other rendered markup can change text,
+ * so retain the level fallback unless it would take a later exact match.
  */
-export function alignHeadings(cacheLevels: number[], domLevels: number[]): (number | null)[] {
-	if (cacheLevels.length === domLevels.length) {
-		let same = true;
-		for (let i = 0; i < cacheLevels.length; i++) {
-			if (cacheLevels[i] !== domLevels[i]) {
-				same = false;
-				break;
-			}
-		}
-		if (same) return cacheLevels.map((_, i) => i);
-	}
-	const result: (number | null)[] = [];
+export function alignHeadings(cache: Heading[], rendered: Heading[]): (number | null)[] {
+	const key = (heading: Heading) => `${heading.level}:${normalizeTitle(heading.text)}`;
+	const lastCacheIndex = new Map(cache.map((heading, i) => [key(heading), i]));
+	const names = rendered.map(key);
 	let cursor = 0;
-	for (const level of cacheLevels) {
-		let found: number | null = null;
-		for (let j = cursor; j < domLevels.length; j++) {
-			if (domLevels[j] === level) {
-				found = j;
-				cursor = j + 1;
-				break;
+	return cache.map((heading, i) => {
+		let candidate = names.indexOf(key(heading), cursor);
+		if (candidate < 0) {
+			for (let j = cursor; j < rendered.length; j++) {
+				if ((lastCacheIndex.get(names[j]) ?? -1) > i) break;
+				if (rendered[j].level === heading.level) {
+					candidate = j;
+					break;
+				}
 			}
 		}
-		result.push(found);
-	}
-	return result;
+		if (candidate < 0) return null;
+		cursor = candidate + 1;
+		return candidate;
+	});
 }
