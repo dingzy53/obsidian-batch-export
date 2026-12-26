@@ -15,7 +15,8 @@ into an off-screen `div.print` container and printed through the same
 - `npm run dev` / `npm run build`: esbuild bundle to `main.js`
 - `npm run lint`: `eslint-plugin-obsidianmd` recommended, the same source rules
   the community automated review runs. Keep it at 0 errors.
-- `npm test` (vitest, pure modules only)
+- `npm test` (Vitest, including jsdom, PDF and IPC tests)
+- `npm run lint:review` (community review rules, zero warnings)
 
 Dev install: symlink this repo's `main.js`, `manifest.json` and `styles.css`
 into `<vault>/.obsidian/plugins/batch-export/`. After a
@@ -49,7 +50,10 @@ build run `obsidian plugin:reload id=batch-export`.
   headings that are not bookmarked.
 - Obsidian's print CSS hides every `body > :not(.print)` and opens callouts
   under `.print .markdown-preview-view`.
-- The `print-to-pdf` reply is sent even when printing failed; check the file.
+- Check that the print produced a nonempty PDF. Replies carry no request ID.
+  A canceled print keeps its listener until the late reply arrives. Only send
+  print jobs to per-export temporary paths. Stage the complete output on the
+  destination filesystem and rename it in one step.
 - `obsidian eval` cannot `require("obsidian")`; test pdf.js code in the plugin.
 - Block ids leave no trace in rendered HTML. `preprocess.markBlockIds`
   replaces the cache's `^id` token (it ends at `blocks[id].position.end.offset`)
@@ -70,8 +74,8 @@ build run `obsidian plugin:reload id=batch-export`.
 - A `.theme-light` class below a dark `<body>` is NOT enough: most variables
   are declared on `body` as `var()` references and arrive already resolved
   with dark values (`--background-primary` was `#1C1C1C`). `lightScope.ts`
-  swaps the body class inside one synchronous task, reads the computed light
-  values and sets the ones that differ inline on the wrapper `div.print`
+  measures an empty light-themed sibling of the body, removes it, then
+  sets the differing values on the wrapper `div.print`
   (`setCssProps`). The root inherits them, and rules on the root or below
   still win.
 - A dark `<body>` background is printed as a full-page fill. `exporter.ts`
@@ -126,7 +130,7 @@ src/render/           preprocess (pure), anchors (pure), inlineMath (pure),
                       keepCallouts, toc
 src/pdf/              print (IPC), pages (pdf.js destinations), fixDests (pure)
 src/ui/               SelectModal, SummaryModal, progress
-test/                 vitest for the pure modules
+test/                 Vitest, jsdom, host doubles and desktop E2E
 ```
 
 ## Verification used during development
