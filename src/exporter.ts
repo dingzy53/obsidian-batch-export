@@ -95,7 +95,10 @@ export async function runExport(
 	// These two can fail, so they run before anything that needs cleaning up.
 	await fsp.mkdir(path.dirname(request.outPath), { recursive: true });
 	const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "batch-export-"));
-	const previousTitle = document.title;
+	// Electron sends print-to-pdf from the main renderer even if the
+	// checklist was opened in a pop-out. Use the same document throughout.
+	const doc = app.workspace.rootSplit.doc;
+	const previousTitle = doc.title;
 	const component = new Component();
 	let container: PrintContainer | undefined;
 	const check = (): void => {
@@ -104,9 +107,9 @@ export async function runExport(
 
 	try {
 		component.load();
-		container = createPrintContainer(settings, scale);
-		document.body.addClass("batch-export-printing");
-		document.documentElement.addClass("batch-export-printing");
+		container = createPrintContainer(doc, settings, scale);
+		doc.body.addClass("batch-export-printing");
+		doc.documentElement.addClass("batch-export-printing");
 
 		const toRender: NoteToRender[] = [
 			...request.notes.map((n) => ({ ...n, appendix: false })),
@@ -146,7 +149,7 @@ export async function runExport(
 			.filter((e) => e.count > 0);
 
 		// Chromium takes the PDF /Title from the page title.
-		document.title = request.title;
+		doc.title = request.title;
 
 		const printBase = {
 			pageSize: settings.pageSize,
@@ -235,9 +238,9 @@ export async function runExport(
 			tocUnstable: toc !== null && !stable,
 		};
 	} finally {
-		document.title = previousTitle;
-		document.body.removeClass("batch-export-printing");
-		document.documentElement.removeClass("batch-export-printing");
+		doc.title = previousTitle;
+		doc.body.removeClass("batch-export-printing");
+		doc.documentElement.removeClass("batch-export-printing");
 		container?.dispose();
 		component.unload();
 		await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);

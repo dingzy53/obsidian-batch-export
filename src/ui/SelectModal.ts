@@ -86,8 +86,8 @@ export class SelectModal extends Modal {
 	onOpen(): void {
 		this.modalEl.addClass("be-modal");
 		this.setTitle(`Export “${this.model.folderName}” to PDF`);
-		window.addEventListener("pointerup", this.disarmDrag);
-		window.addEventListener("blur", this.disarmDrag);
+		this.modalEl.win.addEventListener("pointerup", this.disarmDrag);
+		this.modalEl.win.addEventListener("blur", this.disarmDrag);
 		const { contentEl } = this;
 		contentEl.empty();
 
@@ -219,8 +219,8 @@ export class SelectModal extends Modal {
 	}
 
 	onClose(): void {
-		window.removeEventListener("pointerup", this.disarmDrag);
-		window.removeEventListener("blur", this.disarmDrag);
+		this.modalEl.win.removeEventListener("pointerup", this.disarmDrag);
+		this.modalEl.win.removeEventListener("blur", this.disarmDrag);
 		this.dragArmedRow = null;
 		this.dragFrom = null;
 		this.contentEl.empty();
@@ -296,7 +296,7 @@ export class SelectModal extends Modal {
 			};
 			if (open) this.renderChips(row, note.path);
 
-			this.wireRowDrag(row, index);
+			this.wireRowDrag(row, drag, index);
 		});
 
 		this.updateOrderControls();
@@ -331,13 +331,12 @@ export class SelectModal extends Modal {
 	}
 
 	/** Drag-and-drop reordering, armed only by dragging the grip handle. */
-	private wireRowDrag(row: HTMLElement, index: number): void {
+	private wireRowDrag(row: HTMLElement, grip: HTMLElement, index: number): void {
 		// The row is always draggable so the native drag starts reliably; the
 		// grip merely arms it, and a drag from anywhere else is cancelled.
 		row.draggable = true;
 		row.addEventListener("pointerdown", (event) => {
-			this.dragArmedRow =
-				event.target instanceof Element && event.target.closest(".be-drag-handle") !== null ? row : null;
+			this.dragArmedRow = event.composedPath().includes(grip) ? row : null;
 		});
 
 		row.addEventListener("dragstart", (event) => {
@@ -366,7 +365,8 @@ export class SelectModal extends Modal {
 		});
 
 		row.addEventListener("dragleave", (event) => {
-			if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return;
+			const NodeType = row.ownerDocument.defaultView?.Node;
+			if (NodeType && event.relatedTarget instanceof NodeType && row.contains(event.relatedTarget)) return;
 			row.removeClass("be-drop-above");
 			row.removeClass("be-drop-below");
 		});

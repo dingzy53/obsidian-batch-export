@@ -129,7 +129,7 @@ interface StructuredHeading {
 
 /** True when nothing visible comes before `heading` inside `body`. */
 function isFirstContent(heading: HTMLElement, body: Element): boolean {
-	const range = document.createRange();
+	const range = body.ownerDocument.createRange();
 	range.setStart(body, 0);
 	range.setEndBefore(heading);
 	const before = range.cloneContents();
@@ -259,7 +259,7 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 	const body = note.section.querySelector<HTMLElement>(".be-note-body") ?? note.section;
 
 	const hits: Text[] = [];
-	const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 		const text = node as Text;
 		const parent = text.parentElement;
@@ -277,7 +277,7 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 			// A `^id` on its own line after a blank line names the block before it.
 			const holder = topLevel(target, body);
 			const previous = holder.previousElementSibling;
-			if (previous instanceof HTMLElement) {
+			if (previous?.instanceOf(HTMLElement)) {
 				holder.remove();
 				target = previous;
 			}

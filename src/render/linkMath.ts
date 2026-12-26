@@ -18,7 +18,7 @@ const LINK_SELECTOR = "a.internal-link, a.external-link";
 export function renderLinkMath(root: HTMLElement): number {
 	let rendered = 0;
 	root.querySelectorAll<HTMLElement>(LINK_SELECTOR).forEach((link) => {
-		const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+		const walker = link.ownerDocument.createTreeWalker(link, NodeFilter.SHOW_TEXT);
 		const hits: Text[] = [];
 		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 			const text = node as Text;
@@ -26,13 +26,13 @@ export function renderLinkMath(root: HTMLElement): number {
 			if (hasInlineMath(text.data)) hits.push(text);
 		}
 		for (const text of hits) {
-			const fragment = createFragment();
+			const fragment = link.ownerDocument.createDocumentFragment();
 			for (const segment of splitInlineMath(text.data)) {
 				if (segment.math) {
 					fragment.appendChild(renderMath(segment.tex, false));
 					rendered++;
 				} else {
-					fragment.appendChild(document.createTextNode(segment.text));
+					fragment.appendChild(link.ownerDocument.createTextNode(segment.text));
 				}
 			}
 			text.replaceWith(fragment);

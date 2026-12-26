@@ -112,7 +112,7 @@ export async function settle(
 		tikzApiMissing:
 			api === null &&
 			root.querySelectorAll(".tikz-container, .block-language-tikz").length > 0 &&
-			document.body.classList.contains("theme-dark"),
+			root.ownerDocument.body.classList.contains("theme-dark"),
 		embedsPending,
 		tikzPending,
 	};

@@ -25,8 +25,7 @@ function readCustomProperties(el: HTMLElement): Map<string, string> {
 }
 
 /** Variables whose light-theme value differs from the current (dark) one. */
-export function lightThemeOverrides(): Map<string, string> {
-	const body = document.body;
+export function lightThemeOverrides(body: HTMLElement): Map<string, string> {
 	if (!body.classList.contains("theme-dark")) return new Map();
 
 	const dark = readCustomProperties(body);
@@ -46,8 +45,8 @@ export function lightThemeOverrides(): Map<string, string> {
 }
 
 /** Inline properties for the wrapper: light-theme variables plus `color-scheme`. */
-export function lightScopeProps(): Record<string, string> {
-	const props = Object.fromEntries(lightThemeOverrides());
+export function lightScopeProps(body: HTMLElement): Record<string, string> {
+	const props = Object.fromEntries(lightThemeOverrides(body));
 	props["color-scheme"] = "light";
 	return props;
 }
