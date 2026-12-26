@@ -8,7 +8,7 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Component, finishRenderMath } from "obsidian";
-import { CancelledError } from "./cancel";
+import { bounded, CancelledError, DeadlineError } from "./cancel";
 export { CancelledError } from "./cancel";
 import type { App, TFile } from "obsidian";
 import { createPrintContainer, type PrintContainer } from "./render/container";
@@ -44,6 +44,7 @@ export interface ExportResult {
 	embedsPending: number;
 	tikzPending: number;
 	timedOut: boolean;
+	renderFailed: boolean;
 	tikzApiMissing: boolean;
 	deadLinks: number;
 	unalignedHeadings: number;
@@ -62,10 +63,6 @@ const MAX_PRINT_PASSES = 3;
 const PT_PER_MM = 72 / 25.4;
 /** finishRenderMath only flushes a stylesheet; never wait longer than this. */
 const LINK_MATH_TIMEOUT_MS = 10_000;
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
 
 /** Corrects the named destinations in place. False when the file could not be patched. */
 async function correctDestinations(file: string, geometry: DestGeometry): Promise<boolean> {
@@ -97,6 +94,8 @@ export async function runExport(
 	// checklist was opened in a pop-out. Use the same document throughout.
 	const doc = app.workspace.rootSplit.doc;
 	const previousTitle = doc.title;
+	const win = app.workspace.rootSplit.win;
+	const timeoutMs = settings.renderTimeoutSec * 1000;
 	const component = new Component();
 	let container: PrintContainer | undefined;
 	const check = (): void => {
@@ -122,19 +121,26 @@ export async function runExport(
 			component,
 			toRender,
 			(done, total, title) => reporter.set(`Rendering ${done + 1}/${total}: ${title}`),
-			() => reporter.signal.aborted,
+			reporter.signal,
+			timeoutMs,
 		);
 		check();
 
 		reporter.set("Waiting for math, diagrams and embeds…");
-		const settled = await settle(app, container.root, settings.renderTimeoutSec * 1000, () => reporter.signal.aborted);
+		const settled = await settle(app, container.root, timeoutMs, reporter.signal);
 		check();
 
 		// After settle, so links inside late embeds are included; before
 		// post-processing, so dead links, the TOC and the accessibility pruning
 		// all see the rendered math.
 		if (renderLinkMath(container.root) > 0) {
-			await Promise.race([finishRenderMath(), sleep(LINK_MATH_TIMEOUT_MS)]);
+			try {
+				await bounded(() => finishRenderMath(), Date.now() + LINK_MATH_TIMEOUT_MS, reporter.signal, win);
+			} catch (error) {
+				if (error instanceof CancelledError) throw error;
+				if (error instanceof DeadlineError) settled.timedOut = true;
+				else settled.renderFailed = true;
+			}
 			check();
 		}
 
@@ -155,7 +161,7 @@ export async function runExport(
 			marginsMm: settings.marginsMm,
 			pageNumbers: settings.pageNumbers,
 			scale,
-			timeoutMs: settings.renderTimeoutSec * 1000,
+			timeoutMs,
 			signal: reporter.signal,
 		};
 		let pages = 0;
@@ -174,7 +180,7 @@ export async function runExport(
 						...printBase,
 					});
 					check();
-					const found = await readPdfPages(tmpPdf);
+					const found = await bounded(() => readPdfPages(tmpPdf), Date.now() + timeoutMs, reporter.signal, win);
 					check();
 					pages = found.pageCount;
 					const before = currentNumbers(toc);
@@ -197,7 +203,7 @@ export async function runExport(
 						...printBase,
 					});
 					check();
-					pages = (await readPdfPages(finalTmp)).pageCount;
+					pages = (await bounded(() => readPdfPages(finalTmp), Date.now() + timeoutMs, reporter.signal, win)).pageCount;
 					check();
 				}
 			} else {
@@ -208,7 +214,7 @@ export async function runExport(
 					...printBase,
 				});
 				check();
-				pages = (await readPdfPages(finalTmp)).pageCount;
+				pages = (await bounded(() => readPdfPages(finalTmp), Date.now() + timeoutMs, reporter.signal, win)).pageCount;
 				check();
 			}
 		});
@@ -231,7 +237,8 @@ export async function runExport(
 			tikzErrors,
 			embedsPending: settled.embedsPending,
 			tikzPending: settled.tikzPending,
-			timedOut: settled.timedOut,
+			timedOut: settled.timedOut || rendered.some((note) => note.timedOut),
+			renderFailed: settled.renderFailed,
 			tikzApiMissing: settled.tikzApiMissing,
 			deadLinks: stats.deadLinks,
 			unalignedHeadings: stats.unalignedHeadings,

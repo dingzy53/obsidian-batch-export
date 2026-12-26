@@ -25,7 +25,8 @@ export class SummaryModal extends Modal {
 		for (const e of r.tikzErrors) issues.push(`TikZ error in “${e.title}” (${e.count})`);
 		if (r.embedsPending > 0) issues.push(`${r.embedsPending} embed(s) did not finish loading`);
 		if (r.tikzPending > 0) issues.push(`${r.tikzPending} diagram(s) were still compiling at the timeout`);
-		if (r.timedOut) issues.push("The render timeout was reached; some content may be missing");
+		if (r.timedOut) issues.push("Rendering timed out. Some content may be incomplete.");
+		if (r.renderFailed) issues.push("A renderer, font or image failed to load. Check the PDF before sharing.");
 		if (r.tikzApiMissing) issues.push("TikZ diagrams may use dark colors: update the tikz plugin to 1.2.0 or later");
 		if (r.unalignedHeadings > 0) issues.push(`${r.unalignedHeadings} heading link(s) fall back to the start of their note`);
 		if (r.unresolvedBlocks > 0) issues.push(`${r.unresolvedBlocks} block link(s) fall back to the start of their note`);

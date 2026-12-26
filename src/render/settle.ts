@@ -6,6 +6,7 @@
 
 import { finishRenderMath } from "obsidian";
 import type { App } from "obsidian";
+import { bounded, CancelledError, DeadlineError } from "../cancel";
 
 interface TikzApi {
 	whenSettled(root: HTMLElement): Promise<{ errors: number }>;
@@ -13,6 +14,7 @@ interface TikzApi {
 
 export interface SettleResult {
 	timedOut: boolean;
+	renderFailed: boolean;
 	/**
 	 * True when the tikz plugin's `api` was missing while the export has TikZ
 	 * diagrams and Obsidian is dark, the only case where they can come out dark.
@@ -23,11 +25,6 @@ export interface SettleResult {
 }
 
 const QUIET_MS = 500;
-const POLL_MS = 100;
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
 
 function tikzApi(app: App): TikzApi | null {
 	const plugins = (app as unknown as { plugins?: { plugins?: Record<string, { api?: TikzApi }> } }).plugins;
@@ -43,72 +40,90 @@ function pendingEmbeds(root: HTMLElement): number {
 	return root.querySelectorAll(".internal-embed:not(.is-loaded)").length;
 }
 
-function waitQuiet(root: HTMLElement, deadline: number, isCancelled: () => boolean): Promise<void> {
-	if (isCancelled()) return Promise.resolve();
-	return new Promise((resolve) => {
-		let quietTimer = 0;
-		let pollTimer = 0;
-		const finish = (): void => {
-			observer.disconnect();
-			window.clearTimeout(quietTimer);
-			window.clearTimeout(limitTimer);
-			window.clearInterval(pollTimer);
-			resolve();
-		};
-		const arm = (): void => {
-			if (isCancelled()) {
-				finish();
-				return;
-			}
-			window.clearTimeout(quietTimer);
-			quietTimer = window.setTimeout(finish, QUIET_MS);
-		};
-		const observer = new MutationObserver(arm);
-		const limitTimer = window.setTimeout(finish, Math.max(0, deadline - Date.now()));
-		pollTimer = window.setInterval(() => {
-			if (isCancelled()) finish();
-		}, POLL_MS);
-		observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
-		arm();
-	});
+async function waitQuiet(root: HTMLElement, deadline: number, signal: AbortSignal, win: Window): Promise<void> {
+	let timer = 0;
+	let observer: MutationObserver | undefined;
+	try {
+		await bounded(() => new Promise<void>((resolve) => {
+			const arm = (): void => {
+				win.clearTimeout(timer);
+				timer = win.setTimeout(() => {
+					if (pendingTikz(root) || pendingEmbeds(root)) arm();
+					else resolve();
+				}, QUIET_MS);
+			};
+			observer = new MutationObserver(arm);
+			observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+			arm();
+		}), deadline, signal, win);
+	} finally {
+		observer?.disconnect();
+		win.clearTimeout(timer);
+	}
 }
 
-export async function settle(
-	app: App,
-	root: HTMLElement,
-	timeoutMs: number,
-	isCancelled: () => boolean,
-): Promise<SettleResult> {
+async function waitAssets(root: HTMLElement, deadline: number, signal: AbortSignal, win: Window): Promise<boolean> {
+	const release: (() => void)[] = [];
+	try {
+		return await bounded(async () => {
+			const images = Array.from(root.querySelectorAll("img"));
+			const work = images.map(async (img) => {
+				if (!img.complete) {
+					img.loading = "eager";
+					await new Promise<void>((resolve) => {
+						const done = () => resolve();
+						img.addEventListener("load", done, { once: true });
+						img.addEventListener("error", done, { once: true });
+						release.push(() => {
+							img.removeEventListener("load", done);
+							img.removeEventListener("error", done);
+						});
+						if (img.complete) done();
+					});
+				}
+				await img.decode?.();
+			});
+			const fonts = root.ownerDocument.fonts;
+			if (fonts) work.push(fonts.ready.then(() => undefined));
+			const results = await Promise.allSettled(work);
+			return results.some((result) => result.status === "rejected");
+		}, deadline, signal, win);
+	} finally {
+		for (const cleanup of release) cleanup();
+	}
+}
+
+export async function settle(app: App, root: HTMLElement, timeoutMs: number, signal: AbortSignal): Promise<SettleResult> {
+	const win = root.ownerDocument.defaultView ?? window;
 	const deadline = Date.now() + timeoutMs;
 	const api = tikzApi(app);
-	const remaining = (): number => Math.max(0, deadline - Date.now());
-
-	for (let pass = 0; pass < 6 && Date.now() < deadline && !isCancelled(); pass++) {
-		await Promise.race([finishRenderMath(), sleep(remaining())]);
-		if (isCancelled()) break;
-
-		if (api) {
-			await Promise.race([api.whenSettled(root), sleep(remaining())]);
-			if (isCancelled()) break;
+	let timedOut = false;
+	let renderFailed = false;
+	const wait = async (start: () => Promise<unknown>): Promise<void> => {
+		try {
+			await bounded(start, deadline, signal, win);
+		} catch (error) {
+			if (error instanceof CancelledError || error instanceof DeadlineError) throw error;
+			// A third-party renderer failure must not discard the rest of the PDF.
+			renderFailed = true;
 		}
-		while ((pendingTikz(root) > 0 || pendingEmbeds(root) > 0) && Date.now() < deadline && !isCancelled()) {
-			await sleep(POLL_MS);
-		}
-		if (isCancelled()) break;
-
-		await waitQuiet(root, deadline, isCancelled);
-		if (isCancelled()) break;
-
-		if (pendingTikz(root) === 0 && pendingEmbeds(root) === 0) break;
-	}
-	if (!isCancelled()) {
-		await Promise.race([finishRenderMath(), sleep(remaining())]);
+	};
+	try {
+		await wait(() => finishRenderMath());
+		if (api) await wait(() => api.whenSettled(root));
+		await waitQuiet(root, deadline, signal, win);
+		await wait(() => finishRenderMath());
+		if (await waitAssets(root, deadline, signal, win)) renderFailed = true;
+	} catch (error) {
+		if (!(error instanceof DeadlineError)) throw error;
+		timedOut = true;
 	}
 
 	const tikzPending = pendingTikz(root);
 	const embedsPending = pendingEmbeds(root);
 	return {
-		timedOut: tikzPending > 0 || embedsPending > 0,
+		timedOut: timedOut || tikzPending > 0 || embedsPending > 0,
+		renderFailed,
 		tikzApiMissing:
 			api === null &&
 			root.querySelectorAll(".tikz-container, .block-language-tikz").length > 0 &&
