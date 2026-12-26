@@ -1,6 +1,13 @@
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 
+/** Leave the print intact if the corrected PDF cannot be written in full. */
+export async function replaceScratchPdf(original: string, corrected: Uint8Array): Promise<void> {
+	const staged = original + ".fixed";
+	await fsp.writeFile(staged, corrected, { flag: "wx" });
+	await fsp.rename(staged, original);
+}
+
 /** Publish only a complete, corrected file, using a same-filesystem rename. */
 export async function publishPdf(source: string, destination: string, check: () => void): Promise<void> {
 	const directory = await fsp.mkdtemp(path.join(path.dirname(destination), ".batch-export-"));

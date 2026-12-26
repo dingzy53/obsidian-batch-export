@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CancelledError } from "../src/cancel";
 import { sendPrint, type PrintOptions } from "../src/pdf/printJob";
-import { publishPdf } from "../src/pdf/publish";
+import { publishPdf, replaceScratchPdf } from "../src/pdf/publish";
 
 class Ipc extends EventEmitter {
 	send = vi.fn();
@@ -68,6 +68,19 @@ it("removes the timer and listener when IPC throws synchronously", async () => {
 	await expect(sendPrint(ipc, options)).rejects.toThrow("send failed");
 	expect(vi.getTimerCount()).toBe(0);
 	expect(ipc.listenerCount("print-to-pdf")).toBe(0);
+});
+
+it("retains the printable PDF when writing a correction fails", async () => {
+	const file = options.filepath;
+	await writeFile(file, "print");
+	await writeFile(file + ".fixed", "busy");
+	const bytes = Buffer.from("corrected");
+	await expect(replaceScratchPdf(file, bytes)).rejects.toMatchObject({ code: "EEXIST" });
+	expect(await readFile(file, "utf8")).toBe("print");
+	await rm(file + ".fixed");
+	await replaceScratchPdf(file, bytes);
+	expect(await readFile(file, "utf8")).toBe("corrected");
+	expect(await readdir(dir)).toEqual(["pass.pdf"]);
 });
 
 it("keeps existing files on cancellation and never touches a sibling .part", async () => {
