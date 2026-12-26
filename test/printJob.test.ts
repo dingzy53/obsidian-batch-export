@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CancelledError } from "../src/cancel";
 import { sendPrint, type PrintOptions } from "../src/pdf/printJob";
-import { publishPdf, replaceScratchPdf } from "../src/pdf/publish";
+import { publishPdf, appendScratchUpdate } from "../src/pdf/publish";
 
 class Ipc extends EventEmitter {
 	send = vi.fn();
@@ -75,11 +75,11 @@ it("retains the printable PDF when writing a correction fails", async () => {
 	await writeFile(file, "print");
 	await writeFile(file + ".fixed", "busy");
 	const bytes = Buffer.from("corrected");
-	await expect(replaceScratchPdf(file, bytes)).rejects.toMatchObject({ code: "EEXIST" });
+	await expect(appendScratchUpdate(file, bytes)).rejects.toMatchObject({ code: "EEXIST" });
 	expect(await readFile(file, "utf8")).toBe("print");
 	await rm(file + ".fixed");
-	await replaceScratchPdf(file, bytes);
-	expect(await readFile(file, "utf8")).toBe("corrected");
+	await appendScratchUpdate(file, bytes);
+	expect(await readFile(file, "utf8")).toBe("printcorrected");
 	expect(await readdir(dir)).toEqual(["pass.pdf"]);
 });
 

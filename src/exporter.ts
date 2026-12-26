@@ -19,7 +19,7 @@ import { renderNotes, type NoteToRender } from "./render/renderNotes";
 import { settle } from "./render/settle";
 import { buildToc, currentNumbers, fillPageNumbers } from "./render/toc";
 import { fixNamedDests, type DestGeometry } from "./pdf/fixDests";
-import { publishPdf, replaceScratchPdf } from "./pdf/publish";
+import { publishPdf, appendScratchUpdate } from "./pdf/publish";
 import { readPdfPages } from "./pdf/pages";
 import { printToPdf, withLightWindowBackground } from "./pdf/print";
 import { pageContentHeightPx, resolveScale, type BatchExportSettings } from "./settingsModel";
@@ -69,8 +69,8 @@ const LINK_MATH_TIMEOUT_MS = 10_000;
 async function correctDestinations(file: string, geometry: DestGeometry): Promise<boolean> {
 	try {
 		const result = fixNamedDests(await fsp.readFile(file), geometry);
-		if (result.pdf) await replaceScratchPdf(file, result.pdf);
-		return result.pdf !== null || result.reason === "no-dests";
+		if (result.update) await appendScratchUpdate(file, result.update);
+		return result.update !== null || result.reason === "no-dests";
 	} catch (error) {
 		console.error("[batch-export] Could not correct link targets.", error);
 		return false;
