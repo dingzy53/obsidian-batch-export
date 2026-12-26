@@ -1,7 +1,8 @@
 import { join, posix, win32 } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { nativeAbsolute, validOutput } from "../src/output";
+import { nativeAbsolute, saveDirectory, validOutput } from "../src/output";
 import { visibleAppendix } from "../src/collect/graph";
 import { mergeSettings } from "../src/settingsModel";
 
@@ -15,6 +16,23 @@ it("requires an absolute output path with a real PDF name", () => {
 	expect(nativeAbsolute("/home/reports", win32)).toBe(false);
 	expect(nativeAbsolute("C:\\reports", win32)).toBe(true);
 	expect(nativeAbsolute("\\\\server\\share\\reports", win32)).toBe(true);
+});
+
+it("reuses only a reachable save directory", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "batch-export-dir-test-"));
+	const file = join(dir, "notes.pdf");
+	const abort = new AbortController();
+	const choose = (value: string) => saveDirectory(value, abort.signal, globalThis as unknown as Window);
+	try {
+		await writeFile(file, "pdf");
+		expect(await choose(dir)).toBe(dir);
+		expect(await choose(file)).toBe(homedir());
+		expect(await choose(join(dir, "missing"))).toBe(homedir());
+		abort.abort();
+		expect(await choose(dir)).toBe(homedir());
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 it("excludes stale and frontmatter-only appendix selections", () => {

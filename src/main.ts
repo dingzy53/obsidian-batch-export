@@ -1,4 +1,3 @@
-import * as os from "node:os";
 import * as path from "node:path";
 import { Notice, Plugin, TFile, TFolder } from "obsidian";
 import { collectModel, defaultTicks, type ExportModel } from "./collect/folder";
@@ -6,7 +5,7 @@ import { isSameOrder } from "./collect/order";
 import { CancelledError, runExport, type ExportRequest, type ExportResult } from "./exporter";
 import { BatchExportSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, mergeSettings, type BatchExportSettings } from "./settingsModel";
-import { nativeAbsolute, validOutput } from "./output";
+import { saveDirectory, validOutput } from "./output";
 import { Progress } from "./ui/progress";
 import { SelectModal, type Selection } from "./ui/SelectModal";
 import { SummaryModal } from "./ui/SummaryModal";
@@ -49,6 +48,7 @@ export default class BatchExportPlugin extends Plugin {
 	settings: BatchExportSettings = { ...DEFAULT_SETTINGS };
 	api!: BatchExportApi;
 	private stopped = false;
+	private lifetime = new AbortController();
 	private active: AbortController | null = null;
 	private progress: Progress | null = null;
 	private checklist: SelectModal | null = null;
@@ -78,7 +78,7 @@ export default class BatchExportPlugin extends Plugin {
 					new Notice("Open a note that lives in a folder first.");
 					return;
 				}
-				this.openChecklist(folder);
+				void this.openChecklist(folder);
 			},
 		});
 
@@ -97,6 +97,7 @@ export default class BatchExportPlugin extends Plugin {
 
 	onunload(): void {
 		this.stopped = true;
+		this.lifetime.abort();
 		this.active?.abort();
 		this.progress?.close();
 		this.checklist?.close();
@@ -119,12 +120,14 @@ export default class BatchExportPlugin extends Plugin {
 
 	// ---- interactive flow ------------------------------------------------
 
-	private openChecklist(folder: TFolder): void {
+	private async openChecklist(folder: TFolder): Promise<void> {
 		if (this.stopped || this.checklist) return;
 		if (this.active) {
 			new Notice("An export is already running.");
 			return;
 		}
+		const dir = await saveDirectory(this.settings.lastSaveDir, this.lifetime.signal, this.app.workspace.rootSplit.win);
+		if (this.stopped || this.checklist || this.active) return;
 		const saved = this.settings.rememberTicks ? this.settings.folderState[folder.path] : undefined;
 		const model = collectModel(this.app, folder, saved?.indexPath);
 		const modal = new SelectModal(this.app, {
@@ -132,7 +135,7 @@ export default class BatchExportPlugin extends Plugin {
 			ticked: this.initialTicks(model, saved),
 			savedOrder: saved?.order,
 			appendix: new Set(saved?.appendix ?? []),
-			outPath: this.defaultOutPath(model),
+			outPath: path.join(dir, `${model.folderName}.pdf`),
 			openAfter: this.settings.openAfterExport,
 			tocDepth: saved?.tocDepth ?? this.settings.tocDepth,
 			recollect: (indexPath) => collectModel(this.app, folder, indexPath),
@@ -159,11 +162,6 @@ export default class BatchExportPlugin extends Plugin {
 			if (known.has(note.path) ? ticked.has(note.path) : note.inIndex) out.add(note.path);
 		}
 		return out;
-	}
-
-	private defaultOutPath(model: ExportModel): string {
-		const dir = nativeAbsolute(this.settings.lastSaveDir) ? this.settings.lastSaveDir : os.homedir();
-		return path.join(dir, `${model.folderName}.pdf`);
 	}
 
 	private async browse(current: string): Promise<string | null> {
