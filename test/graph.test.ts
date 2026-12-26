@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGraph, danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type RawEdge } from "../src/collect/graph";
+import { visibleAppendix, withDependencies, buildGraph, danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type RawEdge } from "../src/collect/graph";
 
 const e = (kind: RawEdge["kind"], raw: string, targetPath: string | null, subpath = ""): RawEdge => ({
 	kind,
@@ -19,6 +19,20 @@ const graph = buildGraph(
 );
 
 describe("graph", () => {
+	it("follows a cycle once without adding metadata-only or external notes", () => {
+		const cycle = buildGraph([
+			{ path: "a", edges: [e("link", "b", "b"), e("frontmatter", "d", "d")] },
+			{ path: "b", edges: [e("embed", "c", "c"), e("link", "x", "x")] },
+			{ path: "c", edges: [e("link", "a", "a")] },
+		], new Set(["a", "b", "c", "d"]));
+		expect([...withDependencies(cycle, new Set(["a"]))]).toEqual(["a", "b", "c"]);
+	});
+
+	it("uses the displayed appendix order regardless of tick order", () => {
+		const refs = externalRefs(graph, new Set(["f/A.md", "f/B.md"]));
+		expect(visibleAppendix(new Set(["x/Ex.md", "x/Vec.md"]), refs)).toEqual(["x/Vec.md", "x/Ex.md"]);
+	});
+
 	it("classifies edges", () => {
 		expect(graph.edges.get("f/A.md")?.map((x) => x.category)).toEqual(["in-folder", "external", "unresolved", "in-folder"]);
 	});

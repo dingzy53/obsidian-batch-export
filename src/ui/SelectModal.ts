@@ -10,7 +10,7 @@ import type { ExportModel, NoteInfo } from "../collect/folder";
 import { applySavedOrder, isSameOrder, moveItem } from "../collect/order";
 import { tocDepthLabel } from "../settingsModel";
 import { validOutput } from "../output";
-import { visibleAppendix, danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type ExternalRef } from "../collect/graph";
+import { withDependencies, visibleAppendix, danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type ExternalRef } from "../collect/graph";
 
 export interface Selection {
 	indexPath: string | null;
@@ -123,12 +123,7 @@ export class SelectModal extends Modal {
 			this.renderAll();
 		};
 		bar.createEl("button", { text: "Tick linked dependencies" }).onclick = () => {
-			// Ticking can expose new dependencies, so repeat until stable.
-			for (;;) {
-				const missing = danglingTargets(this.model.graph, this.ticked);
-				if (missing.size === 0) break;
-				for (const path of missing.keys()) this.ticked.add(path);
-			}
+			this.ticked = withDependencies(this.model.graph, this.ticked);
 			this.renderAll();
 		};
 		this.resetBtn = bar.createEl("button", { text: "Reset order" });
@@ -422,7 +417,7 @@ export class SelectModal extends Modal {
 			let cls = "be-chip-blue";
 			if (edge.category === "unresolved") cls = "be-chip-red";
 			else if (edge.kind === "frontmatter") cls = "be-chip-info";
-			else if (edge.category === "in-folder") cls = this.ticked.has(edge.targetPath as string) ? "be-chip-green" : "be-chip-amber";
+			else if (edge.category === "in-folder" && edge.targetPath !== null) cls = this.ticked.has(edge.targetPath) ? "be-chip-green" : "be-chip-amber";
 			const label = edge.targetPath ? `${this.title(edge.targetPath)}${edge.subpath}` : edge.raw;
 			chips.createSpan({ cls: `be-chip ${cls}`, text: `${edge.kind === "embed" ? "📎 " : ""}${label}` });
 		}

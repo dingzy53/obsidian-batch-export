@@ -92,7 +92,7 @@ export function collectModel(app: App, folder: TFolder, indexOverride: string | 
 	else if (indexOverride !== undefined) index = files.find((f) => f.path === indexOverride) ?? findIndex(app, files, folder);
 	else index = findIndex(app, files, folder);
 
-	let indexLinkTargets: string[] = [];
+	const indexLinkTargets = new Set<string>();
 	if (index) {
 		const links = [...(app.metadataCache.getFileCache(index)?.links ?? [])].sort(
 			(a, b) => a.position.start.offset - b.position.start.offset,
@@ -101,16 +101,15 @@ export function collectModel(app: App, folder: TFolder, indexOverride: string | 
 			const { path } = parseLinktext(ref.link);
 			if (path === "") continue;
 			const target = app.metadataCache.getFirstLinkpathDest(path, index.path);
-			if (target) indexLinkTargets.push(target.path);
+			if (target) indexLinkTargets.add(target.path);
 		}
 	}
-	indexLinkTargets = indexLinkTargets.filter((p, i, all) => all.indexOf(p) === i);
 
 	const byPath = new Map(files.map((f) => [f.path, f]));
 	const ordered = orderNotes({
 		folderFiles: files.map((f) => f.path),
 		indexPath: index?.path ?? null,
-		indexLinkTargets,
+		indexLinkTargets: [...indexLinkTargets],
 	});
 	const noteFiles = new Map<string, TFile>();
 	const notes: NoteInfo[] = ordered.flatMap((entry) => {
@@ -132,8 +131,8 @@ export function collectModel(app: App, folder: TFolder, indexOverride: string | 
 	for (const list of graph.edges.values()) {
 		for (const edge of list) {
 			if (edge.targetPath === null || titles.has(edge.targetPath)) continue;
-			const file = app.vault.getAbstractFileByPath(edge.targetPath);
-			if (file instanceof TFile) titles.set(edge.targetPath, noteTitle(app, file));
+			const file = app.vault.getFileByPath(edge.targetPath);
+			if (file) titles.set(edge.targetPath, noteTitle(app, file));
 		}
 	}
 

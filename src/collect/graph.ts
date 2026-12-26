@@ -58,11 +58,24 @@ export function danglingTargets(graph: Graph, ticked: ReadonlySet<string>): Map<
 			const target = edge.targetPath;
 			if (target === null || ticked.has(target) || target === source) continue;
 			const sources = out.get(target) ?? [];
-			if (!sources.includes(source)) sources.push(source);
+			if (sources.at(-1) !== source) sources.push(source);
 			out.set(target, sources);
 		}
 	}
 	return out;
+}
+
+/** Set iteration visits newly added paths, once per path even in a cycle. */
+export function withDependencies(graph: Graph, selected: ReadonlySet<string>): Set<string> {
+	const ticked = new Set(selected);
+	for (const path of ticked) {
+		for (const edge of graph.edges.get(path) ?? []) {
+			if (edge.category === "in-folder" && edge.kind !== "frontmatter" && edge.targetPath !== null) {
+				ticked.add(edge.targetPath);
+			}
+		}
+	}
+	return ticked;
 }
 
 export interface ExternalRef {
@@ -81,8 +94,8 @@ export function externalRefs(graph: Graph, ticked: ReadonlySet<string>): Map<str
 		for (const edge of list) {
 			if (edge.category !== "external" || edge.targetPath === null) continue;
 			const ref = out.get(edge.targetPath) ?? { sources: [], embeddedOnly: true, frontmatterOnly: true };
-			if (!ref.sources.includes(source)) ref.sources.push(source);
-			if (edge.kind !== "embed") ref.embeddedOnly = false;
+			if (ref.sources.at(-1) !== source) ref.sources.push(source);
+			if (edge.kind === "link") ref.embeddedOnly = false;
 			if (edge.kind !== "frontmatter") ref.frontmatterOnly = false;
 			out.set(edge.targetPath, ref);
 		}
@@ -98,7 +111,7 @@ export function unresolvedRefs(graph: Graph, ticked: ReadonlySet<string>): Map<s
 		for (const edge of list) {
 			if (edge.category !== "unresolved" || edge.kind === "frontmatter") continue;
 			const sources = out.get(edge.raw) ?? [];
-			if (!sources.includes(source)) sources.push(source);
+			if (sources.at(-1) !== source) sources.push(source);
 			out.set(edge.raw, sources);
 		}
 	}
@@ -118,7 +131,7 @@ export function incomingLinks(graph: Graph, ticked: ReadonlySet<string>): Map<st
 			const target = edge.targetPath;
 			if (target === null || target === source) continue;
 			const sources = out.get(target) ?? [];
-			if (!sources.includes(source)) sources.push(source);
+			if (sources.at(-1) !== source) sources.push(source);
 			out.set(target, sources);
 		}
 	}
@@ -127,5 +140,9 @@ export function incomingLinks(graph: Graph, ticked: ReadonlySet<string>): Map<st
 
 /** The checklist must count and submit exactly the rows it lets users tick. */
 export function visibleAppendix(checked: ReadonlySet<string>, refs: ReadonlyMap<string, ExternalRef>): string[] {
-	return [...checked].filter((p) => refs.get(p)?.frontmatterOnly === false);
+	const paths: string[] = [];
+	for (const [path, ref] of refs) {
+		if (!ref.frontmatterOnly && checked.has(path)) paths.push(path);
+	}
+	return paths;
 }
