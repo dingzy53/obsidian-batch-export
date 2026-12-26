@@ -48,10 +48,16 @@ interface ElectronShell {
 export default class BatchExportPlugin extends Plugin {
 	settings: BatchExportSettings = { ...DEFAULT_SETTINGS };
 	api!: BatchExportApi;
-	private busy = false;
+	private stopped = false;
+	private active: AbortController | null = null;
+	private progress: Progress | null = null;
+	private checklist: SelectModal | null = null;
+	private summary: SummaryModal | null = null;
+	private saving = Promise.resolve();
 
 	async onload(): Promise<void> {
 		this.settings = mergeSettings(await this.loadData());
+		if (this.stopped) return;
 		this.addSettingTab(new BatchExportSettingTab(this.app, this));
 
 		this.api = {
@@ -89,9 +95,20 @@ export default class BatchExportPlugin extends Plugin {
 		);
 	}
 
+	onunload(): void {
+		this.stopped = true;
+		this.active?.abort();
+		this.progress?.close();
+		this.checklist?.close();
+		this.summary?.close();
+	}
+
 	async saveSettings(): Promise<void> {
 		if (!this.settings.rememberTicks) this.settings.folderState = {};
-		await this.saveData(this.settings);
+		const snapshot = mergeSettings(this.settings);
+		const next = this.saving.then(() => this.saveData(snapshot));
+		this.saving = next.catch((error: unknown) => console.error("[batch-export] Could not save preferences.", error));
+		await next;
 	}
 
 	private requireFolder(folderPath: string): TFolder {
@@ -103,7 +120,8 @@ export default class BatchExportPlugin extends Plugin {
 	// ---- interactive flow ------------------------------------------------
 
 	private openChecklist(folder: TFolder): void {
-		if (this.busy) {
+		if (this.stopped || this.checklist) return;
+		if (this.active) {
 			new Notice("An export is already running.");
 			return;
 		}
@@ -120,9 +138,13 @@ export default class BatchExportPlugin extends Plugin {
 			recollect: (indexPath) => collectModel(this.app, folder, indexPath),
 			defaultTicks: (m) => new Set(defaultTicks(m)),
 			browse: (current) => this.browse(current),
-			onSubmit: (selection) => void this.runFromSelection(folder, selection),
-			onCancel: () => undefined,
+			onSubmit: (selection) => {
+				this.checklist = null;
+				void this.runFromSelection(folder, selection);
+			},
+			onCancel: () => { this.checklist = null; },
 		});
+		this.checklist = modal;
 		modal.open();
 	}
 
@@ -160,34 +182,41 @@ export default class BatchExportPlugin extends Plugin {
 	}
 
 	private async runFromSelection(folder: TFolder, selection: Selection): Promise<void> {
-		const model = collectModel(this.app, folder, selection.indexPath);
-		const defaultOrder = model.notes.map((n) => n.path);
-		const customOrder = isSameOrder(selection.order, defaultOrder) ? undefined : selection.order;
-		if (this.settings.rememberTicks) this.settings.folderState[folder.path] = {
-			ticked: selection.notes,
-			known: defaultOrder,
-			appendix: selection.appendix,
-			indexPath: selection.indexPath,
-			...(customOrder ? { order: customOrder } : {}),
-			tocDepth: selection.tocDepth,
-		};
-		this.settings.lastSaveDir = path.dirname(selection.outPath);
-		await this.saveSettings();
-
-		const progress = new Progress(`Exporting ${folder.name}`);
-		this.busy = true;
+		if (this.stopped) return;
+		if (this.active) {
+			new Notice("An export is already running.");
+			return;
+		}
+		// Acquire before awaiting settings or a second submit can start printing.
+		const controller = this.active = new AbortController();
 		try {
-			const result = await runExport(
-				this.app,
-				this.settings,
-				this.buildRequest(model, selection.notes, selection.appendix, selection.outPath, selection.tocDepth),
-				progress,
-			);
-			progress.close();
-			new SummaryModal(this.app, result, (p) => this.openFile(p)).open();
-			if (selection.openAfter) this.openFile(result.outPath);
+			const model = collectModel(this.app, folder, selection.indexPath);
+			const request = this.buildRequest(model, selection.notes, selection.appendix, selection.outPath, selection.tocDepth);
+			if (this.settings.rememberTicks) {
+				const defaultOrder = model.notes.map((n) => n.path);
+				const customOrder = isSameOrder(selection.order, defaultOrder) ? undefined : selection.order;
+				this.settings.folderState[folder.path] = {
+					ticked: selection.notes,
+					known: defaultOrder,
+					appendix: selection.appendix,
+					indexPath: selection.indexPath,
+					...(customOrder ? { order: customOrder } : {}),
+					tocDepth: selection.tocDepth,
+				};
+			}
+			this.settings.lastSaveDir = path.dirname(selection.outPath);
+			await this.saveSettings();
+			if (controller.signal.aborted) return;
+
+			this.progress = new Progress(`Exporting ${folder.name}`, controller);
+			const result = await runExport(this.app, this.settings, request, this.progress);
+			if (this.stopped) return;
+			this.summary?.close();
+			this.summary = new SummaryModal(this.app, result, (p) => void this.openFile(p), () => { this.summary = null; });
+			this.summary.open();
+			if (selection.openAfter) void this.openFile(result.outPath);
 		} catch (error) {
-			progress.close();
+			if (this.stopped) return;
 			if (error instanceof CancelledError) {
 				new Notice("Export canceled.");
 			} else {
@@ -195,27 +224,30 @@ export default class BatchExportPlugin extends Plugin {
 				new Notice(`Export failed: ${error instanceof Error ? error.message : String(error)}`, 10000);
 			}
 		} finally {
-			this.busy = false;
+			this.progress?.close();
+			this.progress = null;
+			this.active = null;
 		}
 	}
 
 	// ---- headless flow ---------------------------------------------------
 
 	private async exportFolderHeadless(folderPath: string, options: ExportFolderOptions): Promise<ExportResult> {
-		if (this.busy) throw new Error("An export is already running.");
+		if (this.stopped) throw new CancelledError();
+		if (this.active) throw new Error("An export is already running.");
 		const folder = this.requireFolder(folderPath);
 		const model = collectModel(this.app, folder, options.index);
 		const notes = options.ticked === undefined || options.ticked === "default" ? defaultTicks(model) : options.ticked;
-		this.busy = true;
+		const controller = this.active = new AbortController();
 		try {
 			return await runExport(
 				this.app,
 				this.settings,
 				this.buildRequest(model, notes, options.appendix ?? [], options.out, options.tocDepth ?? this.settings.tocDepth),
-				{ cancelled: false, set: () => undefined },
+				{ signal: controller.signal, set: () => undefined },
 			);
 		} finally {
-			this.busy = false;
+			this.active = null;
 		}
 	}
 
@@ -242,13 +274,16 @@ export default class BatchExportPlugin extends Plugin {
 		};
 	}
 
-	private openFile(target: string): void {
+	private async openFile(target: string): Promise<void> {
+		if (this.stopped) return;
 		try {
 			const electron = require("electron") as { shell?: ElectronShell };
-			void electron.shell?.openPath(target);
+			if (!electron.shell) throw new Error("The system PDF viewer is unavailable.");
+			const message = await electron.shell.openPath(target);
+			if (message) throw new Error(message);
 		} catch (error) {
 			console.error("[batch-export] Could not open the PDF.", error);
-			new Notice(`PDF saved to ${target}`);
+			if (!this.stopped) new Notice(`Could not open the PDF. It was saved to ${target}`);
 		}
 	}
 }

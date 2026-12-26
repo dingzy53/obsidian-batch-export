@@ -7,6 +7,7 @@ export class SummaryModal extends Modal {
 		app: App,
 		private readonly result: ExportResult,
 		private readonly openFile: (path: string) => void,
+		private readonly onDismiss: () => void,
 	) {
 		super(app);
 	}
@@ -47,5 +48,6 @@ export class SummaryModal extends Modal {
 
 	onClose(): void {
 		this.contentEl.empty();
+		this.onDismiss();
 	}
 }

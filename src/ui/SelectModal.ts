@@ -157,7 +157,7 @@ export class SelectModal extends Modal {
 		};
 		out.createEl("button", { text: "Browse…" }).onclick = () => {
 			void this.init.browse(this.outPath).then((chosen) => {
-				if (chosen) {
+				if (chosen && input.isConnected) {
 					this.outPath = chosen;
 					input.value = chosen;
 				}

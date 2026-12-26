@@ -54,8 +54,7 @@ export interface ExportResult {
 }
 
 export interface Reporter {
-	cancelled: boolean;
-	signal?: AbortSignal;
+	signal: AbortSignal;
 	set(text: string): void;
 }
 
@@ -86,7 +85,8 @@ export async function runExport(
 	request: ExportRequest,
 	reporter: Reporter,
 ): Promise<ExportResult> {
-	const obsidianPdf = (app.vault as unknown as { getConfig(key: string): unknown }).getConfig("pdfExportSettings") as
+	if (reporter.signal.aborted) throw new CancelledError();
+	const obsidianPdf = (app.vault as unknown as { getConfig?(key: string): unknown }).getConfig?.("pdfExportSettings") as
 		| { downscalePercent?: unknown }
 		| undefined;
 	const scale = resolveScale(settings.scalePercent, obsidianPdf?.downscalePercent);
@@ -100,10 +100,11 @@ export async function runExport(
 	const component = new Component();
 	let container: PrintContainer | undefined;
 	const check = (): void => {
-		if (reporter.cancelled) throw new CancelledError();
+		if (reporter.signal.aborted) throw new CancelledError();
 	};
 
 	try {
+		check();
 		component.load();
 		container = createPrintContainer(doc, settings, scale);
 		doc.body.addClass("batch-export-printing");
@@ -121,12 +122,12 @@ export async function runExport(
 			component,
 			toRender,
 			(done, total, title) => reporter.set(`Rendering ${done + 1}/${total}: ${title}`),
-			() => reporter.cancelled,
+			() => reporter.signal.aborted,
 		);
 		check();
 
 		reporter.set("Waiting for math, diagrams and embeds…");
-		const settled = await settle(app, container.root, settings.renderTimeoutSec * 1000, () => reporter.cancelled);
+		const settled = await settle(app, container.root, settings.renderTimeoutSec * 1000, () => reporter.signal.aborted);
 		check();
 
 		// After settle, so links inside late embeds are included; before
