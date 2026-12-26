@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import type { App, TFile } from "obsidian";
+import type { RenderedNote } from "../src/render/renderNotes";
+import { postprocess } from "../src/render/postprocess";
+import { blockMarker } from "../src/render/anchors";
+
+const doc = globalThis.document;
+
+function add(parent: HTMLElement, tag: string, text = ""): HTMLElement {
+	const el = doc.createElement(tag);
+	el.textContent = text;
+	parent.appendChild(el);
+	return el;
+}
+
+function noteFixture() {
+	const section = add(doc.body, "section");
+	const body = add(section, "div");
+	body.className = "be-note-body";
+	const note: RenderedNote = {
+		section, file: { path: "Note.md", basename: "Note" } as TFile,
+		title: "Note", appendix: false, index: 0, markedBlocks: ["id"],
+	};
+	const app = { metadataCache: { getFileCache: () => ({}) } } as unknown as App;
+	const run = (hideTags = false) => postprocess(app, [note], { outlineDepth: 3, hideTags });
+	return { section, body, note, run };
+}
+
+afterEach(() => doc.body.replaceChildren());
+
+describe("PDF block anchors", () => {
+	it.each([["blockquote", "p"], ["ul", "li"], ["ol", "li"]])("retains earlier content in %s", (container, child) => {
+		const { body, run } = noteFixture();
+		const prior = add(body, "p", "Earlier");
+		const holder = add(body, container);
+		const target = add(holder, child, "Important");
+		const empty = add(holder, child);
+		add(empty, "p", blockMarker("id"));
+		run();
+		expect(holder.isConnected).toBe(true);
+		expect(holder.textContent).toBe("Important");
+		expect(target.id).toBe("n0-b-id");
+		expect(prior.id).toBe("");
+		expect(empty.isConnected).toBe(false);
+	});
+
+	it.each(["canvas", "iframe", "video", "audio", "img", "svg"])("keeps %s when a marker is its only text", (tag) => {
+		const { body, run } = noteFixture();
+		add(body, "p", "Earlier");
+		const holder = add(body, "blockquote");
+		const media = add(holder, tag);
+		add(holder, "p", blockMarker("id"));
+		run();
+		expect(media.isConnected).toBe(true);
+		expect(body.querySelector("#n0-b-id")).toBeTruthy();
+	});
+
+	it("removes only standalone marker paragraphs and leaves unrelated literal markers alone", () => {
+		const { body, run } = noteFixture();
+		const paragraph = add(body, "p", "Text BEBLOCK-literal-END");
+		add(body, "p", blockMarker("id"));
+		run();
+		expect(body.children.length).toBe(1);
+		expect(paragraph.textContent).toBe("Text BEBLOCK-literal-END");
+		expect(paragraph.id).toBe("n0-b-id");
+	});
+});

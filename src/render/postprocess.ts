@@ -229,6 +229,7 @@ const MARKER_WITH_SPACE = new RegExp(`\\s*${BLOCK_MARKER_RE.source}`, "g");
 
 /** The child of `body` that holds `el`. */
 function topLevel(el: HTMLElement, body: HTMLElement): HTMLElement {
+	if (el === body) return el;
 	let cur = el;
 	while (cur.parentElement && cur.parentElement !== body) cur = cur.parentElement;
 	return cur;
@@ -249,7 +250,8 @@ function blockTarget(el: HTMLElement, body: HTMLElement): HTMLElement {
 }
 
 function isEmptyBlock(el: HTMLElement): boolean {
-	return (el.textContent ?? "").trim() === "" && el.querySelector("img, svg, mjx-container, .math") === null;
+	const content = "img, svg, mjx-container, .math, canvas, iframe, video, audio, object, embed, hr, table, .internal-embed, .be-block-anchor";
+	return !el.textContent?.trim() && !el.matches(content) && !el.querySelector(content);
 }
 
 /** Turn the markers left by `markBlockIds` into anchor ids. */
@@ -258,6 +260,7 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 	if (note.markedBlocks.length === 0) return placed;
 	const body = note.section.querySelector<HTMLElement>(".be-note-body") ?? note.section;
 
+	const marked = new Set(note.markedBlocks.map((id) => id.toLowerCase()));
 	const hits: Text[] = [];
 	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -269,17 +272,32 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 	for (const text of hits) {
 		const parent = text.parentElement;
 		if (!parent) continue;
-		const ids = Array.from(text.data.matchAll(BLOCK_MARKER_RE), (m) => m[1].toLowerCase());
-		text.data = text.data.replace(MARKER_WITH_SPACE, "");
+		const ids: string[] = [];
+		text.data = text.data.replace(MARKER_WITH_SPACE, (match, rawId: string) => {
+			const id = rawId.toLowerCase();
+			if (!marked.has(id)) return match;
+			ids.push(id);
+			return "";
+		});
+		if (!ids.length) continue;
 
 		let target = blockTarget(parent, body);
-		if (isEmptyBlock(target)) {
-			// A `^id` on its own line after a blank line names the block before it.
-			const holder = topLevel(target, body);
+		if (target !== body && isEmptyBlock(target)) {
+			// Climb only through empty wrappers. A marker paragraph may sit
+			// inside a quote or list whose other children must survive.
+			let holder = target;
+			while (holder.parentElement && holder.parentElement !== body && isEmptyBlock(holder.parentElement)) {
+				holder = holder.parentElement;
+			}
 			const previous = holder.previousElementSibling;
-			if (previous?.instanceOf(HTMLElement)) {
+			const ElementType = body.ownerDocument.defaultView?.HTMLElement;
+			const container = holder.parentElement;
+			if (ElementType && previous instanceof ElementType) {
 				holder.remove();
 				target = previous;
+			} else if (container && container !== body) {
+				holder.remove();
+				target = container;
 			}
 		} else if (parent !== target && parent.matches("p") && isEmptyBlock(parent)) {
 			// `> ^id` after a blank line inside a callout leaves an empty paragraph.
@@ -287,6 +305,7 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 		}
 
 		for (const id of ids) {
+			if (placed.has(id)) continue;
 			const anchor = blockAnchor(note.index, id);
 			if (!target.id) target.id = anchor;
 			else target.prepend(createSpan({ cls: "be-block-anchor", attr: { id: anchor } }));
