@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { nativeAbsolute, saveDirectory, validOutput } from "../src/output";
 import { visibleAppendix } from "../src/collect/graph";
-import { mergeSettings } from "../src/settingsModel";
+import { isControlKey, mergeSettings } from "../src/settingsModel";
 
 it("requires an absolute output path with a real PDF name", () => {
 	expect(validOutput(join(tmpdir(), "report.PDF"))).toBe(true);
@@ -39,6 +39,14 @@ it("excludes stale and frontmatter-only appendix selections", () => {
 	const ref = { sources: ["Note.md"], embeddedOnly: false, frontmatterOnly: false };
 	const refs = new Map([["Visible", ref], ["Hidden", { ...ref, frontmatterOnly: true }]]);
 	expect(visibleAppendix(new Set(["Absent", "Hidden", "Visible"]), refs)).toEqual(["Visible"]);
+});
+
+it("only accepts controls exposed by the settings tab and keeps folder names as data", () => {
+	expect(isControlKey("tocDepth")).toBe(true);
+	for (const name of ["folderState", "lastSaveDir", "unknown", "marginsMm.top"]) expect(isControlKey(name)).toBe(false);
+	const settings = mergeSettings({ folderState: { ["__proto__"]: { ticked: ["Note.md"] } } });
+	expect(settings.folderState["__proto__"].ticked).toEqual(["Note.md"]);
+	expect(settings.folderState["constructor"]).toBeUndefined();
 });
 
 it("drops prior folder state when remembering is disabled", () => {
