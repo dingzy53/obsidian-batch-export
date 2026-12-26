@@ -306,6 +306,21 @@
 	color: #555;
 }
 
+.batch-export-root thead {
+	display: table-header-group;
+}
+
+.batch-export-root tr {
+	page-break-inside: avoid;
+}
+
+.batch-export-root img {
+	max-width: 100%;
+	max-height: var(--be-page-height);
+	object-fit: contain;
+	page-break-inside: avoid;
+}
+
 .batch-export-root .tikz-container svg {
 	max-width: 100%;
 	height: auto;
