@@ -39,6 +39,7 @@ export interface PostStats {
 	rewrittenLinks: number;
 	/** Cache headings with no rendered counterpart (links fall back to the note). */
 	unalignedHeadings: number;
+	unresolvedHeadings: number;
 	/** Block links whose block got no anchor (they fall back to the note). */
 	unresolvedBlocks: number;
 	/** Per note index. */
@@ -372,11 +373,29 @@ function resolveAnchor(
 		if (resolved && resolved.type === "block") {
 			const id = resolved.block.id.toLowerCase();
 			if (structure.get(j)?.blocks.has(id)) return `#${blockAnchor(j, id)}`;
-			stats.unresolvedBlocks++;
 		}
+		if (subpath.startsWith("#^")) stats.unresolvedBlocks++;
+		else stats.unresolvedHeadings++;
 		// Unmatched headings and blocks land on the note itself.
 	}
 	return `#${noteAnchor(j)}`;
+}
+
+/** Resolve nested transclusions from the outside in, as each source can be relative. */
+function linkSource(app: App, note: RenderedNote, link: HTMLElement): string | null {
+	const sources: string[] = [];
+	for (let el = link.parentElement; el && el !== note.section; el = el.parentElement) {
+		if (!el.matches(".internal-embed[src]")) continue;
+		const { path } = parseLinktext(el.getAttribute("src") ?? "");
+		if (path) sources.push(path);
+	}
+	let source = note.file.path;
+	for (const path of sources.reverse()) {
+		const target = app.metadataCache.getFirstLinkpathDest(path, source);
+		if (!target) return null;
+		source = target.path;
+	}
+	return source;
 }
 
 function rewriteLinks(
@@ -388,9 +407,11 @@ function rewriteLinks(
 ): void {
 	note.section.querySelectorAll<HTMLAnchorElement>("a.internal-link").forEach((a) => {
 		const href = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
-		const anchor = resolveAnchor(app, href, note.file.path, pathToIndex, structure, stats);
+		const source = linkSource(app, note, a);
+		const anchor = source === null ? null : resolveAnchor(app, href, source, pathToIndex, structure, stats);
 		if (anchor === null) {
-			const span = createSpan({ cls: "be-dead-link" });
+			const span = a.ownerDocument.createElement("span");
+			span.className = "be-dead-link";
 			while (a.firstChild) span.appendChild(a.firstChild);
 			a.replaceWith(span);
 			stats.deadLinks++;
@@ -418,7 +439,7 @@ export interface PostOptions {
 
 export function postprocess(app: App, notes: RenderedNote[], options: PostOptions): PostStats {
 	const { outlineDepth } = options;
-	const stats: PostStats = { deadLinks: 0, rewrittenLinks: 0, unalignedHeadings: 0, unresolvedBlocks: 0, structure: new Map() };
+	const stats: PostStats = { deadLinks: 0, rewrittenLinks: 0, unalignedHeadings: 0, unresolvedHeadings: 0, unresolvedBlocks: 0, structure: new Map() };
 	const pathToIndex = new Map(notes.map((n) => [n.file.path, n.index]));
 
 	for (const note of notes) {

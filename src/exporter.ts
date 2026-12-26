@@ -48,6 +48,7 @@ export interface ExportResult {
 	tikzApiMissing: boolean;
 	deadLinks: number;
 	unalignedHeadings: number;
+	unresolvedHeadings: number;
 	unresolvedBlocks: number;
 	/** The named destinations could not be corrected (see `pdf/fixDests.ts`). */
 	destsUnfixed: boolean;
@@ -242,6 +243,7 @@ export async function runExport(
 			tikzApiMissing: settled.tikzApiMissing,
 			deadLinks: stats.deadLinks,
 			unalignedHeadings: stats.unalignedHeadings,
+			unresolvedHeadings: stats.unresolvedHeadings,
 			unresolvedBlocks: stats.unresolvedBlocks,
 			destsUnfixed: !destsFixed,
 			tocUnstable: toc !== null && !stable,

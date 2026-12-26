@@ -28,7 +28,8 @@ export class SummaryModal extends Modal {
 		if (r.timedOut) issues.push("Rendering timed out. Some content may be incomplete.");
 		if (r.renderFailed) issues.push("A renderer, font or image failed to load. Check the PDF before sharing.");
 		if (r.tikzApiMissing) issues.push("TikZ diagrams may use dark colors: update the tikz plugin to 1.2.0 or later");
-		if (r.unalignedHeadings > 0) issues.push(`${r.unalignedHeadings} heading link(s) fall back to the start of their note`);
+		if (r.unalignedHeadings > 0) issues.push(`${r.unalignedHeadings} source heading(s) did not match a rendered heading`);
+		if (r.unresolvedHeadings > 0) issues.push(`${r.unresolvedHeadings} heading link(s) fall back to the start of their note`);
 		if (r.unresolvedBlocks > 0) issues.push(`${r.unresolvedBlocks} block link(s) fall back to the start of their note`);
 		if (r.destsUnfixed) issues.push("Link targets could not be corrected; links may land below their target");
 		if (r.deadLinks > 0) issues.push(`${r.deadLinks} link(s) point outside the export and are plain text`);

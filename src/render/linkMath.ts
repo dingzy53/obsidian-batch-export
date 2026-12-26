@@ -18,19 +18,24 @@ const LINK_SELECTOR = "a.internal-link, a.external-link";
 export function renderLinkMath(root: HTMLElement): number {
 	let rendered = 0;
 	root.querySelectorAll<HTMLElement>(LINK_SELECTOR).forEach((link) => {
+		if (link.matches("a.external-link") && link.textContent?.trim() === link.getAttribute("href")) return;
 		const walker = link.ownerDocument.createTreeWalker(link, NodeFilter.SHOW_TEXT);
 		const hits: Text[] = [];
 		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 			const text = node as Text;
-			if (text.parentElement?.closest("mjx-container")) continue;
+			if (text.parentElement?.closest("mjx-container, code, pre")) continue;
 			if (hasInlineMath(text.data)) hits.push(text);
 		}
 		for (const text of hits) {
 			const fragment = link.ownerDocument.createDocumentFragment();
 			for (const segment of splitInlineMath(text.data)) {
 				if (segment.math) {
-					fragment.appendChild(renderMath(segment.tex, false));
-					rendered++;
+					try {
+						fragment.appendChild(renderMath(segment.tex, false));
+						rendered++;
+					} catch {
+						fragment.appendChild(link.ownerDocument.createTextNode(`$${segment.tex}$`));
+					}
 				} else {
 					fragment.appendChild(link.ownerDocument.createTextNode(segment.text));
 				}

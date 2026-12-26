@@ -81,3 +81,30 @@ it("opens embedded callout bodies before measuring them", () => {
 	expect(content.style.color).toBe("inherit");
 	expect(callout.classList.contains("is-collapsed")).toBe(false);
 });
+
+it("resolves relative links through nested embeds and counts missing subpaths separately", () => {
+	const { body, note } = noteFixture();
+	const sources: string[] = [];
+	const app = { metadataCache: {
+		getFileCache: () => ({}),
+		getFirstLinkpathDest(path: string, source: string) {
+			sources.push(source);
+			return { path: path === "Target" ? "Note.md" : path + ".md" };
+		},
+	} } as unknown as App;
+	const outer = add(body, "div");
+	outer.className = "internal-embed";
+	outer.setAttribute("src", "Outer#details");
+	const nested = add(outer, "div");
+	nested.className = "internal-embed";
+	nested.setAttribute("src", "Inner");
+	for (const suffix of ["#absent", "#^missing"]) {
+		const link = add(nested, "a");
+		link.className = "internal-link";
+		link.setAttribute("data-href", "Target" + suffix);
+	}
+	const result = postprocess(app, [note], { outlineDepth: 3, hideTags: false });
+	expect(sources).toEqual(["Note.md", "Outer.md", "Inner.md", "Note.md", "Outer.md", "Inner.md"]);
+	expect(result).toMatchObject({ unresolvedBlocks: 1, unresolvedHeadings: 1, unalignedHeadings: 0, rewrittenLinks: 2 });
+	expect(nested.querySelectorAll('a[href="#n0"]')).toHaveLength(2);
+});
