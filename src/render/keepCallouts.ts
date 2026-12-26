@@ -13,11 +13,8 @@ import { keepCalloutWhole } from "../settingsModel";
  * many callouts were marked.
  */
 export function keepShortCallouts(root: HTMLElement, pageHeightPx: number): number {
-	let kept = 0;
-	root.querySelectorAll<HTMLElement>(".callout").forEach((callout) => {
-		if (!keepCalloutWhole(callout.getBoundingClientRect().height, pageHeightPx)) return;
-		callout.addClass("be-keep");
-		kept++;
-	});
-	return kept;
+	const keep = Array.from(root.querySelectorAll<HTMLElement>(".callout"))
+		.filter((el) => keepCalloutWhole(el.getBoundingClientRect().height, pageHeightPx));
+	for (const callout of keep) callout.classList.add("be-keep");
+	return keep.length;
 }

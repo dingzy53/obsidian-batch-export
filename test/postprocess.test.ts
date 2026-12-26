@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { App, TFile } from "obsidian";
 import type { RenderedNote } from "../src/render/renderNotes";
+import { keepShortCallouts } from "../src/render/keepCallouts";
 import { postprocess } from "../src/render/postprocess";
 import { blockMarker } from "../src/render/anchors";
 
@@ -65,6 +66,21 @@ describe("PDF block anchors", () => {
 		expect(paragraph.textContent).toBe("Text BEBLOCK-literal-END");
 		expect(paragraph.id).toBe("n0-b-id");
 	});
+});
+
+it("reads every callout height before changing layout", () => {
+	const { body } = noteFixture();
+	const heights = [80, 400, 10];
+	for (const height of heights) {
+		const callout = add(body, "div");
+		callout.className = "callout";
+		callout.getBoundingClientRect = () => {
+			expect(body.querySelector(".be-keep")).toBeNull();
+			return { height } as DOMRect;
+		};
+	}
+	expect(keepShortCallouts(body, 600)).toBe(2);
+	expect(body.querySelectorAll(".be-keep")).toHaveLength(2);
 });
 
 it("opens embedded callout bodies before measuring them", () => {

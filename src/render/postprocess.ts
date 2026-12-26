@@ -46,6 +46,7 @@ export interface PostStats {
 	structure: Map<number, NoteStructure>;
 }
 
+const MEDIA = "img, svg, mjx-container, .math, canvas, iframe, video, audio, object, embed, hr, table, .internal-embed";
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
 
 function levelOf(el: Element): number {
@@ -134,14 +135,13 @@ interface StructuredHeading {
 
 /** True when nothing visible comes before `heading` inside `body`. */
 function isFirstContent(heading: HTMLElement, body: Element): boolean {
-	const range = body.ownerDocument.createRange();
-	range.setStart(body, 0);
-	range.setEndBefore(heading);
-	const before = range.cloneContents();
-	return (
-		(before.textContent ?? "").trim() === "" &&
-		before.querySelector("img, svg, mjx-container, .math, .internal-embed, iframe, video, audio, table, hr") === null
-	);
+	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (node === heading) return true;
+		if (node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()) return false;
+		if (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(MEDIA)) return false;
+	}
+	return false;
 }
 
 /**
@@ -258,7 +258,7 @@ function blockTarget(el: HTMLElement, body: HTMLElement): HTMLElement {
 }
 
 function isEmptyBlock(el: HTMLElement): boolean {
-	const content = "img, svg, mjx-container, .math, canvas, iframe, video, audio, object, embed, hr, table, .internal-embed, .be-block-anchor";
+	const content = MEDIA + ", .be-block-anchor";
 	return !el.textContent?.trim() && !el.matches(content) && !el.querySelector(content);
 }
 
