@@ -3,7 +3,7 @@ import obsidianmd from "eslint-plugin-obsidianmd";
 
 export default defineConfig([
 	{
-		ignores: ["main.js", "node_modules/**", ".spike/**", ".obsidian-cache/**", "wdio.conf.mts", "scripts/**", "test/e2e/**", "test-vault/**"],
+		ignores: ["eslint.review.config.mjs", "main.js", "node_modules/**", ".spike/**", ".obsidian-cache/**", "wdio.conf.mts", "scripts/**", "test/e2e/**", "test-vault/**"],
 	},
 	// The rules the community-plugin automated review runs. Includes ESLint
 	// and typescript-eslint recommended.
@@ -12,7 +12,7 @@ export default defineConfig([
 		languageOptions: {
 			parserOptions: {
 				projectService: {
-					allowDefaultProject: ["eslint.config.mjs", "esbuild.config.mjs", "version-bump.mjs", "vitest.config.ts"],
+					allowDefaultProject: ["eslint.config.mjs", "esbuild.config.mjs", "version-bump.mjs", "vitest.config.mts"],
 				},
 			},
 		},

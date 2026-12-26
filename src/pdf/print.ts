@@ -28,7 +28,6 @@ interface IpcRenderer {
 const MM_PER_INCH = 25.4;
 
 function getIpc(): IpcRenderer {
-	// eslint-disable-next-line @typescript-eslint/no-require-imports -- `electron` resolves only inside Obsidian's desktop host
 	const electron = require("electron") as { ipcRenderer?: IpcRenderer };
 	if (!electron.ipcRenderer) throw new Error("Electron ipcRenderer is unavailable");
 	return electron.ipcRenderer;
@@ -44,7 +43,6 @@ interface BrowserWindowLike {
 /** The Electron window that hosts this renderer, on desktop. */
 function currentWindow(): BrowserWindowLike | null {
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports -- bundled with Obsidian, not resolvable at build time
 		const remote = require("@electron/remote") as { getCurrentWindow?: () => BrowserWindowLike };
 		const win = remote.getCurrentWindow?.();
 		if (win) return win;

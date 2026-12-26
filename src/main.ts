@@ -144,7 +144,6 @@ export default class BatchExportPlugin extends Plugin {
 
 	private async browse(current: string): Promise<string | null> {
 		try {
-			// eslint-disable-next-line @typescript-eslint/no-require-imports -- bundled with Obsidian, not resolvable at build time
 			const remote = require("@electron/remote") as { dialog: RemoteDialog };
 			const result = await remote.dialog.showSaveDialog({
 				defaultPath: current,
@@ -240,7 +239,6 @@ export default class BatchExportPlugin extends Plugin {
 
 	private openFile(target: string): void {
 		try {
-			// eslint-disable-next-line @typescript-eslint/no-require-imports -- `electron` resolves only inside Obsidian's desktop host
 			const electron = require("electron") as { shell?: ElectronShell };
 			void electron.shell?.openPath(target);
 		} catch (error) {
