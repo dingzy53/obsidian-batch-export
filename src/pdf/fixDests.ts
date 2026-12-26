@@ -133,7 +133,7 @@ export function fixNamedDests(input: Buffer, geometry: DestGeometry): FixDestsRe
 	const objAt = out.length;
 	out += `${destsId} 0 obj\n<<${entries.join("\n")}>>\nendobj\n`;
 	const newXrefAt = out.length;
-	out += `xref\n${destsId} 1\n${String(objAt).padStart(10, "0")} 00000 n \n`;
+	out += `xref\n0 1\n0000000000 65535 f \n${destsId} 1\n${String(objAt).padStart(10, "0")} 00000 n \n`;
 	out += `trailer\n${trailer.slice(0, -2)}\n/Prev ${xrefAt}>>\nstartxref\n${newXrefAt}\n%%EOF\n`;
 	return { pdf: Buffer.from(out, "latin1"), fixed: entries.length };
 }

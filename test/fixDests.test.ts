@@ -7,7 +7,7 @@ function buildPdf(dests: string | null, catalogExtra = "", inherited = false): B
 	const objects = [
 		`<</Type /Catalog\n/Pages 2 0 R${catalogExtra}${dests === null ? "" : "\n/Dests 4 0 R"}>>`,
 		`<</Type /Pages\n/Count 1\n/Kids [3 0 R]${inherited ? "\n/MediaBox [0 0 600 800]" : ""}>>`,
-		`<</Type /Page\n/Parent 2 0 R${inherited ? "" : "\n/MediaBox [0 0 600 800]"}>>`,
+		`<</Type /Page\n/Resources <<>>/Parent 2 0 R${inherited ? "" : "\n/MediaBox [0 0 600 800]"}>>`,
 		dests ?? "<<>>",
 	];
 	let text = "%PDF-1.7\n";
@@ -47,7 +47,7 @@ describe("fixNamedDests", () => {
 		if (!result.pdf) throw new Error("not patched");
 		const text = result.pdf.toString("latin1");
 		const startxref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)?.[1]);
-		const entry = new RegExp(`^xref\\n4 1\\n(\\d{10}) 00000 n \\n`).exec(text.slice(startxref));
+		const entry = new RegExp(`^xref\\n0 1\\n0000000000 65535 f \\n4 1\\n(\\d{10}) 00000 n \\n`).exec(text.slice(startxref));
 		expect(entry).not.toBeNull();
 		expect(text.startsWith("4 0 obj\n<</n0 [3 0 R /XYZ 28 690 0]>>", Number(entry?.[1]))).toBe(true);
 	});
