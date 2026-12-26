@@ -76,7 +76,7 @@ export async function printToPdf(options: PrintOptions): Promise<void> {
 	const ipc = getIpc();
 	await fsp.rm(options.filepath, { force: true });
 
-	await withLightWindowBackground(() => sendPrint(ipc, options));
+	await sendPrint(ipc, options);
 
 	// The main process answers even when printToPDF threw, so a missing or
 	// empty file is the real failure signal.

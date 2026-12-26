@@ -170,6 +170,15 @@ export async function runExport(
 		const tmpPdf = path.join(scratch, "pass.pdf");
 		const finalTmp = path.join(scratch, "final.pdf");
 
+		const readPages = async (file: string, targets?: Iterable<string>) => {
+			const controller = new AbortController();
+			try {
+				return await bounded(() => readPdfPages(file, controller.signal, targets), Date.now() + timeoutMs, reporter.signal, win);
+			} finally {
+				// Also release the pdf.js worker when the deadline wins the race.
+				controller.abort();
+			}
+		};
 		await withLightWindowBackground(async () => {
 			if (toc) {
 				stable = false;
@@ -181,10 +190,10 @@ export async function runExport(
 						...printBase,
 					});
 					check();
-					const found = await bounded(() => readPdfPages(tmpPdf), Date.now() + timeoutMs, reporter.signal, win);
+					const before = currentNumbers(toc);
+					const found = await readPages(tmpPdf, before.keys());
 					check();
 					pages = found.pageCount;
-					const before = currentNumbers(toc);
 					fillPageNumbers(toc, found.pageOf);
 					const after = currentNumbers(toc);
 					stable = [...after].every(([id, text]) => before.get(id) === text);
@@ -204,7 +213,7 @@ export async function runExport(
 						...printBase,
 					});
 					check();
-					pages = (await bounded(() => readPdfPages(finalTmp), Date.now() + timeoutMs, reporter.signal, win)).pageCount;
+					pages = (await readPages(finalTmp)).pageCount;
 					check();
 				}
 			} else {
@@ -215,7 +224,7 @@ export async function runExport(
 					...printBase,
 				});
 				check();
-				pages = (await bounded(() => readPdfPages(finalTmp), Date.now() + timeoutMs, reporter.signal, win)).pageCount;
+				pages = (await readPages(finalTmp)).pageCount;
 				check();
 			}
 		});
