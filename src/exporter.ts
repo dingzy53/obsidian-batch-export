@@ -8,6 +8,8 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Component, finishRenderMath } from "obsidian";
+import { CancelledError } from "./cancel";
+export { CancelledError } from "./cancel";
 import type { App, TFile } from "obsidian";
 import { createPrintContainer, type PrintContainer } from "./render/container";
 import { keepShortCallouts } from "./render/keepCallouts";
@@ -17,6 +19,7 @@ import { renderNotes, type NoteToRender } from "./render/renderNotes";
 import { settle } from "./render/settle";
 import { buildToc, currentNumbers, fillPageNumbers } from "./render/toc";
 import { fixNamedDests, type DestGeometry } from "./pdf/fixDests";
+import { publishPdf } from "./pdf/publish";
 import { readPdfPages } from "./pdf/pages";
 import { printToPdf, withLightWindowBackground } from "./pdf/print";
 import { pageContentHeightPx, resolveScale, type BatchExportSettings } from "./settingsModel";
@@ -52,13 +55,8 @@ export interface ExportResult {
 
 export interface Reporter {
 	cancelled: boolean;
+	signal?: AbortSignal;
 	set(text: string): void;
-}
-
-export class CancelledError extends Error {
-	constructor() {
-		super("Export canceled");
-	}
 }
 
 const MAX_PRINT_PASSES = 3;
@@ -157,11 +155,12 @@ export async function runExport(
 			pageNumbers: settings.pageNumbers,
 			scale,
 			timeoutMs: settings.renderTimeoutSec * 1000,
+			signal: reporter.signal,
 		};
 		let pages = 0;
 		let stable = true;
 		const tmpPdf = path.join(scratch, "pass.pdf");
-		const finalTmp = `${request.outPath}.part`;
+		const finalTmp = path.join(scratch, "final.pdf");
 
 		await withLightWindowBackground(async () => {
 			if (toc) {
@@ -197,6 +196,8 @@ export async function runExport(
 						...printBase,
 					});
 					check();
+					pages = (await readPdfPages(finalTmp)).pageCount;
+					check();
 				}
 			} else {
 				check();
@@ -219,7 +220,7 @@ export async function runExport(
 			marginLeftPt: settings.marginsMm.left * PT_PER_MM,
 		});
 		check();
-		await fsp.rename(finalTmp, request.outPath);
+		await publishPdf(finalTmp, request.outPath, check);
 
 		return {
 			outPath: request.outPath,
@@ -244,6 +245,5 @@ export async function runExport(
 		container?.dispose();
 		component.unload();
 		await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
-		await fsp.rm(`${request.outPath}.part`, { force: true }).catch(() => undefined);
 	}
 }
