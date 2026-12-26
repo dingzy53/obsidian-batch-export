@@ -9,7 +9,8 @@ import type { App } from "obsidian";
 import type { ExportModel, NoteInfo } from "../collect/folder";
 import { applySavedOrder, isSameOrder, moveItem } from "../collect/order";
 import { tocDepthLabel } from "../settingsModel";
-import { danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type ExternalRef } from "../collect/graph";
+import { validOutput } from "../output";
+import { visibleAppendix, danglingTargets, externalRefs, incomingLinks, unresolvedRefs, type ExternalRef } from "../collect/graph";
 
 export interface Selection {
 	indexPath: string | null;
@@ -199,12 +200,12 @@ export class SelectModal extends Modal {
 			this.summaryEl.setText("Tick at least one note.");
 			return;
 		}
-		if (!this.outPath.trim().toLowerCase().endsWith(".pdf")) {
-			this.summaryEl.setText("The output path must have a PDF extension.");
+		if (!validOutput(this.outPath.trim())) {
+			this.summaryEl.setText("Enter an absolute path with a file name ending in .pdf.");
 			return;
 		}
 		const referenced = externalRefs(this.model.graph, this.ticked);
-		const appendix = [...this.appendix].filter((p) => referenced.has(p));
+		const appendix = visibleAppendix(this.appendix, referenced);
 		this.submitted = true;
 		this.close();
 		this.init.onSubmit({
@@ -478,7 +479,7 @@ export class SelectModal extends Modal {
 
 	private renderSummary(): void {
 		const refs = externalRefs(this.model.graph, this.ticked);
-		const appendix = [...this.appendix].filter((p) => refs.has(p)).length;
+		const appendix = visibleAppendix(this.appendix, refs).length;
 		const notes = this.model.notes.filter((n) => this.ticked.has(n.path)).length;
 		this.summaryEl.setText(`${notes} note${notes === 1 ? "" : "s"}${appendix ? ` + ${appendix} appendix` : ""} selected`);
 	}

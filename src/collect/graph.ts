@@ -124,3 +124,8 @@ export function incomingLinks(graph: Graph, ticked: ReadonlySet<string>): Map<st
 	}
 	return out;
 }
+
+/** The checklist must count and submit exactly the rows it lets users tick. */
+export function visibleAppendix(checked: ReadonlySet<string>, refs: ReadonlyMap<string, ExternalRef>): string[] {
+	return [...checked].filter((p) => refs.get(p)?.frontmatterOnly === false);
+}

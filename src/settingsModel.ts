@@ -186,7 +186,7 @@ export function mergeSettings(raw: unknown): BatchExportSettings {
 		openAfterExport: bool(r.openAfterExport, d.openAfterExport),
 		rememberTicks: bool(r.rememberTicks, d.rememberTicks),
 		lastSaveDir: typeof r.lastSaveDir === "string" ? r.lastSaveDir : d.lastSaveDir,
-		folderState: mergeFolderState(r.folderState),
+		folderState: r.rememberTicks === false ? {} : mergeFolderState(r.folderState),
 	};
 }
 

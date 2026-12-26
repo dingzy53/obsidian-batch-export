@@ -6,6 +6,7 @@ import { isSameOrder } from "./collect/order";
 import { CancelledError, runExport, type ExportRequest, type ExportResult } from "./exporter";
 import { BatchExportSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, mergeSettings, type BatchExportSettings } from "./settingsModel";
+import { nativeAbsolute, validOutput } from "./output";
 import { Progress } from "./ui/progress";
 import { SelectModal, type Selection } from "./ui/SelectModal";
 import { SummaryModal } from "./ui/SummaryModal";
@@ -89,6 +90,7 @@ export default class BatchExportPlugin extends Plugin {
 	}
 
 	async saveSettings(): Promise<void> {
+		if (!this.settings.rememberTicks) this.settings.folderState = {};
 		await this.saveData(this.settings);
 	}
 
@@ -138,7 +140,7 @@ export default class BatchExportPlugin extends Plugin {
 	}
 
 	private defaultOutPath(model: ExportModel): string {
-		const dir = this.settings.lastSaveDir || os.homedir();
+		const dir = nativeAbsolute(this.settings.lastSaveDir) ? this.settings.lastSaveDir : os.homedir();
 		return path.join(dir, `${model.folderName}.pdf`);
 	}
 
@@ -161,7 +163,7 @@ export default class BatchExportPlugin extends Plugin {
 		const model = collectModel(this.app, folder, selection.indexPath);
 		const defaultOrder = model.notes.map((n) => n.path);
 		const customOrder = isSameOrder(selection.order, defaultOrder) ? undefined : selection.order;
-		this.settings.folderState[folder.path] = {
+		if (this.settings.rememberTicks) this.settings.folderState[folder.path] = {
 			ticked: selection.notes,
 			known: defaultOrder,
 			appendix: selection.appendix,
@@ -220,10 +222,13 @@ export default class BatchExportPlugin extends Plugin {
 	// ---- shared ----------------------------------------------------------
 
 	private buildRequest(model: ExportModel, notes: string[], appendix: string[], outPath: string, tocDepth: number): ExportRequest {
+		if (!validOutput(outPath)) throw new Error("Choose an absolute PDF output path with a file name.");
+		if (!notes.length) throw new Error("Select at least one note to export.");
+		if (!Number.isInteger(tocDepth) || tocDepth < 0 || tocDepth > 6) throw new Error("Invalid contents depth.");
 		const resolve = (paths: string[]): { file: TFile; title: string }[] =>
 			paths.map((p) => {
 				const file = this.app.vault.getFileByPath(p);
-				if (!file) throw new Error(`Note not found: ${p}`);
+				if (!file || file.extension !== "md") throw new Error(`Note not found: ${p}`);
 				return { file, title: model.titles.get(p) ?? file.basename };
 			});
 		// Keep the caller's order: the checklist (or an API caller) decides how
