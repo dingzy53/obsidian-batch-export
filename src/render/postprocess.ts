@@ -58,6 +58,10 @@ function inEmbed(el: Element, boundary: Element): boolean {
 
 function openCallouts(section: HTMLElement): void {
 	section.querySelectorAll(".callout.is-collapsed").forEach((el) => el.classList.remove("is-collapsed"));
+	section.querySelectorAll<HTMLElement>(".callout-content").forEach((el) => {
+		if (el.style.display === "none") el.style.removeProperty("display");
+		el.removeAttribute("hidden");
+	});
 	section.querySelectorAll(".callout-fold").forEach((el) => el.remove());
 	section.querySelectorAll(".heading-collapse-indicator").forEach((el) => el.remove());
 }

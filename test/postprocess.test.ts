@@ -66,3 +66,18 @@ describe("PDF block anchors", () => {
 		expect(paragraph.id).toBe("n0-b-id");
 	});
 });
+
+it("opens embedded callout bodies before measuring them", () => {
+	const { body, run } = noteFixture();
+	const callout = add(add(body, "li"), "div");
+	callout.className = "callout is-collapsed";
+	const content = add(callout, "div", "Content");
+	content.className = "callout-content";
+	content.setAttribute("style", "display: none; color: inherit");
+	content.hidden = true;
+	run();
+	expect(content.hidden).toBe(false);
+	expect(content.style.display).toBe("");
+	expect(content.style.color).toBe("inherit");
+	expect(callout.classList.contains("is-collapsed")).toBe(false);
+});
