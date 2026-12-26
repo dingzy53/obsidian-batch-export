@@ -49,6 +49,20 @@ describe('Folder to PDF E2E', function () {
 
 		const modalText = await browser.execute(() => document.querySelector('.modal-container .modal')?.textContent ?? '');
 		expect(modalText).toContain('Intro');
+		const checklist = await browser.execute(() => {
+			const label = document.querySelector<HTMLLabelElement>('.be-list label.be-title');
+			const checked = (label?.control as HTMLInputElement | null)?.checked;
+			label?.click();
+			const cb = document.querySelector<HTMLInputElement>('.be-list input[type=checkbox]');
+			const focus = document.activeElement === cb;
+			document.querySelector<HTMLButtonElement>('.be-list button.be-chevron')?.click();
+			return {
+				focus,
+				toggled: cb?.checked !== checked,
+				expanded: document.activeElement?.getAttribute('aria-expanded'),
+			};
+		});
+		expect(checklist).toEqual({ focus: true, toggled: true, expanded: 'true' });
 
 		await browser.execute(() => {
 			const closeBtn = document.querySelector<HTMLElement>('.modal-container .modal-close-button');

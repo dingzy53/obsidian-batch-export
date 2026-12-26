@@ -58,6 +58,7 @@ export class SelectModal extends Modal {
 	private externalEl!: HTMLElement;
 	private unresolvedEl!: HTMLElement;
 	private summaryEl!: HTMLElement;
+	private exportBtn!: HTMLButtonElement;
 	private resetBtn!: HTMLButtonElement;
 	private dragFrom: number | null = null;
 	/** The row whose grip handle received the active pointer press. */
@@ -143,10 +144,10 @@ export class SelectModal extends Modal {
 		this.unresolvedEl = scroll.createDiv({ cls: "be-unresolved" });
 
 		const footer = contentEl.createDiv({ cls: "be-footer" });
-		this.summaryEl = footer.createDiv({ cls: "be-summary" });
+		this.summaryEl = footer.createDiv({ cls: "be-summary", attr: { role: "status" } });
 
 		const out = footer.createDiv({ cls: "be-out" });
-		const input = out.createEl("input", { type: "text", cls: "be-out-input", value: this.outPath });
+		const input = out.createEl("input", { type: "text", cls: "be-out-input", value: this.outPath, attr: { "aria-label": "PDF output file" } });
 		input.oninput = () => {
 			this.outPath = input.value;
 		};
@@ -178,8 +179,8 @@ export class SelectModal extends Modal {
 
 		const buttons = row.createDiv({ cls: "be-buttons" });
 		buttons.createEl("button", { text: "Cancel" }).onclick = () => this.close();
-		const exportBtn = buttons.createEl("button", { text: "Export", cls: "mod-cta" });
-		exportBtn.onclick = () => this.submit();
+		this.exportBtn = buttons.createEl("button", { text: "Export", cls: "mod-cta" });
+		this.exportBtn.onclick = () => this.submit();
 
 		this.renderAll();
 	}
@@ -237,6 +238,12 @@ export class SelectModal extends Modal {
 		const dangling = danglingTargets(graph, this.ticked);
 		const incoming = incomingLinks(graph, this.ticked);
 
+		if (this.noteOrder.length === 0) {
+			const text = this.model.indexPath
+				? "Only the index note is available. Choose no index to include it."
+				: "This folder has no Markdown notes to export.";
+			el.createDiv({ cls: "be-empty", text });
+		}
 		this.noteOrder.forEach((note, index) => {
 			const isTicked = this.ticked.has(note.path);
 			const missingFrom = dangling.get(note.path);
@@ -247,13 +254,15 @@ export class SelectModal extends Modal {
 			const drag = head.createSpan({ cls: "be-drag-handle", attr: { "aria-label": "Drag to reorder", title: "Drag to reorder" } });
 			setIcon(drag, "grip-vertical");
 			const cb = head.createEl("input", { type: "checkbox" });
+			cb.id = `be-note-${index}`;
 			cb.checked = isTicked;
 			cb.onchange = () => {
 				if (cb.checked) this.ticked.add(note.path);
 				else this.ticked.delete(note.path);
 				this.renderAll();
+				this.listEl.querySelector<HTMLInputElement>(`#${cb.id}`)?.focus({ preventScroll: true });
 			};
-			head.createSpan({ cls: "be-title", text: note.title });
+			head.createEl("label", { cls: "be-title", text: note.title, attr: { for: cb.id } });
 			if (!note.inIndex) head.createSpan({ cls: "be-badge", text: "not in index" });
 
 			const outgoing = (graph.edges.get(note.path) ?? []).filter((e) => e.kind !== "frontmatter");
@@ -269,7 +278,7 @@ export class SelectModal extends Modal {
 
 			const up = head.createEl("button", {
 				cls: "be-move-btn clickable-icon",
-				attr: { "aria-label": "Move up", title: "Move up", "data-move": "up" },
+				attr: { "aria-label": `Move ${note.title} up`, title: "Move up", "data-move": "up" },
 			});
 			setIcon(up, "arrow-up");
 			up.disabled = index === 0;
@@ -277,18 +286,22 @@ export class SelectModal extends Modal {
 
 			const down = head.createEl("button", {
 				cls: "be-move-btn clickable-icon",
-				attr: { "aria-label": "Move down", title: "Move down", "data-move": "down" },
+				attr: { "aria-label": `Move ${note.title} down`, title: "Move down", "data-move": "down" },
 			});
 			setIcon(down, "arrow-down");
 			down.disabled = index === this.noteOrder.length - 1;
 			down.onclick = () => this.moveNote(index, index + 1, "down");
 
 			const open = this.expanded.has(note.path);
-			const chevron = head.createEl("button", { cls: "be-chevron", text: open ? "▾" : "▸" });
+			const chevron = head.createEl("button", {
+				cls: "be-chevron", text: open ? "▾" : "▸",
+				attr: { "aria-label": `Links in ${note.title}`, "aria-expanded": String(open) },
+			});
 			chevron.onclick = () => {
 				if (this.expanded.has(note.path)) this.expanded.delete(note.path);
 				else this.expanded.add(note.path);
 				this.renderNotes();
+				this.listEl.querySelectorAll<HTMLButtonElement>(".be-chevron")[index]?.focus({ preventScroll: true });
 			};
 			if (open) this.renderChips(row, note.path);
 
@@ -440,13 +453,14 @@ export class SelectModal extends Modal {
 			const row = el.createDiv({ cls: "be-row be-ext" });
 			const head = row.createDiv({ cls: "be-row-head" });
 			const cb = head.createEl("input", { type: "checkbox" });
+			cb.id = `be-appendix-${el.childElementCount}`;
 			cb.checked = this.appendix.has(path);
 			cb.onchange = () => {
 				if (cb.checked) this.appendix.add(path);
 				else this.appendix.delete(path);
 				this.renderSummary();
 			};
-			head.createSpan({ cls: "be-title", text: this.title(path) });
+			head.createEl("label", { cls: "be-title", text: this.title(path), attr: { for: cb.id } });
 			head.createSpan({ cls: "be-path", text: path });
 			if (ref.embeddedOnly) head.createSpan({ cls: "be-badge", text: "embedded (renders inline anyway)" });
 			row.createDiv({ cls: "be-from", text: `linked from: ${ref.sources.map((p) => this.title(p)).join(", ")}` });
@@ -476,6 +490,7 @@ export class SelectModal extends Modal {
 		const refs = externalRefs(this.model.graph, this.ticked);
 		const appendix = visibleAppendix(this.appendix, refs).length;
 		const notes = this.model.notes.filter((n) => this.ticked.has(n.path)).length;
+		this.exportBtn.disabled = notes === 0;
 		this.summaryEl.setText(`${notes} note${notes === 1 ? "" : "s"}${appendix ? ` + ${appendix} appendix` : ""} selected`);
 	}
 }

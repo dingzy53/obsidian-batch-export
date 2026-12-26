@@ -12,7 +12,7 @@ export class Progress {
 		this.notice = new Notice("", 0);
 		const el = this.notice.messageEl;
 		el.createDiv({ cls: "be-progress-title", text: title });
-		this.label = el.createDiv({ cls: "be-progress-label" });
+		this.label = el.createDiv({ cls: "be-progress-label", attr: { role: "status" } });
 		const cancel = el.createEl("button", { text: "Cancel", cls: "be-progress-cancel" });
 		cancel.onclick = () => {
 			controller.abort();
