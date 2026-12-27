@@ -39,12 +39,14 @@ export interface PostStats {
 	rewrittenLinks: number;
 	/** Cache headings with no rendered counterpart (links fall back to the note). */
 	unalignedHeadings: number;
+	unresolvedHeadings: number;
 	/** Block links whose block got no anchor (they fall back to the note). */
 	unresolvedBlocks: number;
 	/** Per note index. */
 	structure: Map<number, NoteStructure>;
 }
 
+const MEDIA = "img, svg, mjx-container, .math, canvas, iframe, video, audio, object, embed, hr, table, .internal-embed";
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6";
 
 function levelOf(el: Element): number {
@@ -58,6 +60,10 @@ function inEmbed(el: Element, boundary: Element): boolean {
 
 function openCallouts(section: HTMLElement): void {
 	section.querySelectorAll(".callout.is-collapsed").forEach((el) => el.classList.remove("is-collapsed"));
+	section.querySelectorAll<HTMLElement>(".callout-content").forEach((el) => {
+		if (el.style.display === "none") el.style.removeProperty("display");
+		el.removeAttribute("hidden");
+	});
 	section.querySelectorAll(".callout-fold").forEach((el) => el.remove());
 	section.querySelectorAll(".heading-collapse-indicator").forEach((el) => el.remove());
 }
@@ -129,14 +135,13 @@ interface StructuredHeading {
 
 /** True when nothing visible comes before `heading` inside `body`. */
 function isFirstContent(heading: HTMLElement, body: Element): boolean {
-	const range = document.createRange();
-	range.setStart(body, 0);
-	range.setEndBefore(heading);
-	const before = range.cloneContents();
-	return (
-		(before.textContent ?? "").trim() === "" &&
-		before.querySelector("img, svg, mjx-container, .math, .internal-embed, iframe, video, audio, table, hr") === null
-	);
+	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (node === heading) return true;
+		if (node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()) return false;
+		if (node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(MEDIA)) return false;
+	}
+	return false;
 }
 
 /**
@@ -185,10 +190,13 @@ function structureHeadings(
 		else own.push(heading);
 	}
 
-	const cacheLevels = (app.metadataCache.getFileCache(note.file)?.headings ?? []).map((h: HeadingCache) => h.level);
+	const cached = app.metadataCache.getFileCache(note.file)?.headings ?? [];
 	// Aligned before the duplicate title is removed, so rendered indices stay
 	// those of the cache and a link to the removed heading can be redirected.
-	const cacheToDom = alignHeadings(cacheLevels, own.map(levelOf));
+	const cacheToDom = alignHeadings(
+		cached.map((h) => ({ level: h.level, text: h.heading })),
+		own.map((el) => ({ level: levelOf(el), text: el.getAttribute("data-heading") ?? el.textContent ?? "" })),
+	);
 
 	const titleBlocks = new Set<string>();
 	let titleHeading: number | null = null;
@@ -229,6 +237,7 @@ const MARKER_WITH_SPACE = new RegExp(`\\s*${BLOCK_MARKER_RE.source}`, "g");
 
 /** The child of `body` that holds `el`. */
 function topLevel(el: HTMLElement, body: HTMLElement): HTMLElement {
+	if (el === body) return el;
 	let cur = el;
 	while (cur.parentElement && cur.parentElement !== body) cur = cur.parentElement;
 	return cur;
@@ -249,7 +258,8 @@ function blockTarget(el: HTMLElement, body: HTMLElement): HTMLElement {
 }
 
 function isEmptyBlock(el: HTMLElement): boolean {
-	return (el.textContent ?? "").trim() === "" && el.querySelector("img, svg, mjx-container, .math") === null;
+	const content = MEDIA + ", .be-block-anchor";
+	return !el.textContent?.trim() && !el.matches(content) && !el.querySelector(content);
 }
 
 /** Turn the markers left by `markBlockIds` into anchor ids. */
@@ -258,8 +268,9 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 	if (note.markedBlocks.length === 0) return placed;
 	const body = note.section.querySelector<HTMLElement>(".be-note-body") ?? note.section;
 
+	const marked = new Set(note.markedBlocks.map((id) => id.toLowerCase()));
 	const hits: Text[] = [];
-	const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+	const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 		const text = node as Text;
 		const parent = text.parentElement;
@@ -269,17 +280,32 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 	for (const text of hits) {
 		const parent = text.parentElement;
 		if (!parent) continue;
-		const ids = Array.from(text.data.matchAll(BLOCK_MARKER_RE), (m) => m[1].toLowerCase());
-		text.data = text.data.replace(MARKER_WITH_SPACE, "");
+		const ids: string[] = [];
+		text.data = text.data.replace(MARKER_WITH_SPACE, (match, rawId: string) => {
+			const id = rawId.toLowerCase();
+			if (!marked.has(id)) return match;
+			ids.push(id);
+			return "";
+		});
+		if (!ids.length) continue;
 
 		let target = blockTarget(parent, body);
-		if (isEmptyBlock(target)) {
-			// A `^id` on its own line after a blank line names the block before it.
-			const holder = topLevel(target, body);
+		if (target !== body && isEmptyBlock(target)) {
+			// Climb only through empty wrappers. A marker paragraph may sit
+			// inside a quote or list whose other children must survive.
+			let holder = target;
+			while (holder.parentElement && holder.parentElement !== body && isEmptyBlock(holder.parentElement)) {
+				holder = holder.parentElement;
+			}
 			const previous = holder.previousElementSibling;
-			if (previous instanceof HTMLElement) {
+			const ElementType = body.ownerDocument.defaultView?.HTMLElement;
+			const container = holder.parentElement;
+			if (ElementType && previous instanceof ElementType) {
 				holder.remove();
 				target = previous;
+			} else if (container && container !== body) {
+				holder.remove();
+				target = container;
 			}
 		} else if (parent !== target && parent.matches("p") && isEmptyBlock(parent)) {
 			// `> ^id` after a blank line inside a callout leaves an empty paragraph.
@@ -287,6 +313,7 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
 		}
 
 		for (const id of ids) {
+			if (placed.has(id)) continue;
 			const anchor = blockAnchor(note.index, id);
 			if (!target.id) target.id = anchor;
 			else target.prepend(createSpan({ cls: "be-block-anchor", attr: { id: anchor } }));
@@ -303,9 +330,13 @@ function placeBlockAnchors(note: RenderedNote): Set<string> {
  */
 function removeTags(section: HTMLElement): void {
 	section.querySelectorAll<HTMLElement>("a.tag").forEach((tag) => {
-		const block = tag.parentElement?.closest<HTMLElement>("p, li");
+		let block = tag.parentElement?.closest<HTMLElement>(`p, li, ${HEADING_SELECTOR}`) ?? null;
 		tag.remove();
-		if (block && section.contains(block) && isEmptyBlock(block)) block.remove();
+		while (block && section.contains(block) && isEmptyBlock(block)) {
+			const parent: HTMLElement | null = block.parentElement;
+			block.remove();
+			block = parent?.matches("ul, ol, li") ? parent : null;
+		}
 	});
 }
 
@@ -346,11 +377,29 @@ function resolveAnchor(
 		if (resolved && resolved.type === "block") {
 			const id = resolved.block.id.toLowerCase();
 			if (structure.get(j)?.blocks.has(id)) return `#${blockAnchor(j, id)}`;
-			stats.unresolvedBlocks++;
 		}
+		if (subpath.startsWith("#^")) stats.unresolvedBlocks++;
+		else stats.unresolvedHeadings++;
 		// Unmatched headings and blocks land on the note itself.
 	}
 	return `#${noteAnchor(j)}`;
+}
+
+/** Resolve nested transclusions from the outside in, as each source can be relative. */
+function linkSource(app: App, note: RenderedNote, link: HTMLElement): string | null {
+	const sources: string[] = [];
+	for (let el = link.parentElement; el && el !== note.section; el = el.parentElement) {
+		if (!el.matches(".internal-embed[src]")) continue;
+		const { path } = parseLinktext(el.getAttribute("src") ?? "");
+		if (path) sources.push(path);
+	}
+	let source = note.file.path;
+	for (const path of sources.reverse()) {
+		const target = app.metadataCache.getFirstLinkpathDest(path, source);
+		if (!target) return null;
+		source = target.path;
+	}
+	return source;
 }
 
 function rewriteLinks(
@@ -362,9 +411,11 @@ function rewriteLinks(
 ): void {
 	note.section.querySelectorAll<HTMLAnchorElement>("a.internal-link").forEach((a) => {
 		const href = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
-		const anchor = resolveAnchor(app, href, note.file.path, pathToIndex, structure, stats);
+		const source = linkSource(app, note, a);
+		const anchor = source === null ? null : resolveAnchor(app, href, source, pathToIndex, structure, stats);
 		if (anchor === null) {
-			const span = createSpan({ cls: "be-dead-link" });
+			const span = a.ownerDocument.createElement("span");
+			span.className = "be-dead-link";
 			while (a.firstChild) span.appendChild(a.firstChild);
 			a.replaceWith(span);
 			stats.deadLinks++;
@@ -392,7 +443,7 @@ export interface PostOptions {
 
 export function postprocess(app: App, notes: RenderedNote[], options: PostOptions): PostStats {
 	const { outlineDepth } = options;
-	const stats: PostStats = { deadLinks: 0, rewrittenLinks: 0, unalignedHeadings: 0, unresolvedBlocks: 0, structure: new Map() };
+	const stats: PostStats = { deadLinks: 0, rewrittenLinks: 0, unalignedHeadings: 0, unresolvedHeadings: 0, unresolvedBlocks: 0, structure: new Map() };
 	const pathToIndex = new Map(notes.map((n) => [n.file.path, n.index]));
 
 	for (const note of notes) {

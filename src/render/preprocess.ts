@@ -6,35 +6,38 @@
 import { blockMarker } from "./anchors";
 
 /** A backtick fence has no backtick in its info string: "```code```" is inline code. */
-const FENCE = /^(`{3,}(?!.*`)|~{3,})/;
-const CALLOUT_FOLD = /^((?:\s*>)+\s*\[![^\]]+\])[+-](?=\s|$)/;
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const CALLOUT_FOLD = /^((?: {0,3}>[ \t]?)+[ \t]*\[![^\]]+\])[+-](?=\s|$)/;
+const LIST = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 
-/** Drop the leading `>` quote markers so a fence inside a callout is recognised. */
-function stripQuote(line: string): string {
-	return line.replace(/^(?:\s*>)*\s*/, "");
-}
-
-/**
- * Rewrite `[!type]-` / `[!type]+` to `[!type]` so every callout renders open.
- * Callout headers inside fenced code blocks are left alone.
- */
+/** Unfold callouts outside code, including nested quotes and list items. */
 export function unfoldCallouts(markdown: string): string {
 	const lines = markdown.split("\n");
-	let fence: { char: string; length: number } | null = null;
+	let fence: { mark: string; depth: number; indent: number } | null = null;
+	let indent = 0;
 	for (let i = 0; i < lines.length; i++) {
-		const body = stripQuote(lines[i].replace(/\r$/, ""));
-		const match = FENCE.exec(body);
+		const line = lines[i];
+		const list = !fence && LIST.exec(line);
+		if (list) indent = list[0].length;
+		else if (line.trim() && !line.startsWith(" ".repeat(indent))) indent = 0;
+		const content = line.slice(indent);
+		const prefix = /^(?: {0,3}>[ \t]?)+/.exec(content)?.[0] ?? "";
+		const depth = prefix.split(">").length - 1;
+		const body = content.slice(prefix.length);
+		const mark = FENCE.exec(body)?.[1];
+
+		if (fence && (depth < fence.depth || indent < fence.indent)) fence = null;
 		if (fence) {
-			if (match && match[1][0] === fence.char && match[1].length >= fence.length && body.slice(match[1].length).trim() === "") {
+			if (depth === fence.depth && mark && mark.startsWith(fence.mark) && !body.slice(body.indexOf(mark) + mark.length).trim()) {
 				fence = null;
 			}
 			continue;
 		}
-		if (match) {
-			fence = { char: match[1][0], length: match[1].length };
+		if (mark) {
+			fence = { mark, depth, indent };
 			continue;
 		}
-		lines[i] = lines[i].replace(CALLOUT_FOLD, "$1");
+		lines[i] = line.slice(0, indent) + content.replace(CALLOUT_FOLD, "$1");
 	}
 	return lines.join("\n");
 }

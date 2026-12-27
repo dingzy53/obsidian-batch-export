@@ -45,30 +45,36 @@ You can also open the plugin's page: [community.obsidian.md/plugins/batch-export
 
 ## Usage
 
-- Right-click a folder and choose **Export folder to PDF…**, or run the command for the folder of the active note.
+- Choose a subfolder that contains Markdown notes. Right-click it and choose **Export folder to PDF…**, or run the command for the folder of the active note.
 - A checklist starts in index order. Drag the grip handle (or use the arrow buttons) to change the export order; **Reset order** puts it back. Selections, custom order, appendix choices and contents depth are remembered per folder. A note is **amber** when it is unticked but a ticked note links to it, so its cross-references would be dead text.
 - Linked notes outside the folder are listed separately and can be added as an **Appendix**.
 - The default order comes from the links in the folder's index note.
 - Choose the contents-page heading depth in the export dialog. It is remembered per folder.
 
-The PDF has an outline (note, `##`, `###`), a contents page, and clickable cross-references. Output is always light, whatever your Obsidian theme. The plugin only reads your notes and never writes into the vault.
+The PDF has an outline (note, `##`, `###`), a contents page, and clickable cross-references. Output is always light, whatever your Obsidian theme. The plugin reads your notes without changing them. Select an absolute output path ending in `.pdf`.
 
-<img src="docs/images/pdf.png" alt="The exported PDF with its outline and contents page" width="645">
+<img src="docs/images/pdf.png" alt="The exported PDF with its outline and contents page" width="1290">
 
 ## Settings
 
-Page size, margins, font size, outline depth, contents depth (default for new exports), render timeout.
+Set page size, margins, scale, font size, page numbers, outline depth and the default contents depth. The render timeout limits waits for math, fonts, images, embeds and diagrams. Check the summary for missing content and link targets.
+
+Turn off **Remember ticks per folder** to clear saved selections, custom order, appendix and contents depth. The plugin still remembers the last save folder. If that folder is missing or unreachable, the dialog starts in your home folder.
 
 **Hide tags** (off by default) leaves `#tags` out of the PDF. A line that holds only tags, such as `#TODO`, is removed.
 
 ## Privacy and security
 
-- **Filesystem:** the plugin writes the PDF to the location you choose, using Node's `fs`. It also writes short-lived scratch files to the system temp folder and reads the finished PDF back to compute contents-page numbers and fix link positions. It never writes into your vault.
+- Node's `fs` writes print passes in the system temp folder. The plugin reads those files to compute page numbers and correct link positions. It stages a finished copy beside the output file before replacing the chosen PDF. Close a locked PDF in other apps before overwriting it.
 - **Electron IPC:** the PDF is produced through the `print-to-pdf` IPC call, the same one Obsidian's built-in PDF export uses. `@electron/remote` is used only for the native save dialog and to temporarily switch the window background to white while printing in dark mode.
 - **Vault access:** notes are only read (`vault.cachedRead`), never modified.
 - **Network:** none.
 
 ## Limitations
+
+- Cancel stops the export. If Obsidian has already started printing, wait for that print to finish before retrying. Obsidian does not identify individual print replies. Restart Obsidian if it never replies.
+- Link correction supports classic PDF cross-reference tables. The summary warns when another PDF structure prevents adjustment. Unmatched heading and block links lead to the start of the note.
+- The folder checklist excludes the vault root. Choose no index if you want to include the index note itself.
 
 - Math in link text is rendered only when the whole formula is plain text. A formula split by other markup, such as `[[Note|*$x$*]]`, prints as written.
 - PDF bookmark titles read accents in the wrong order: `$\bar{X}$` in a heading becomes `¯𝑋` in the outline. The contents page and the heading itself are correct.
@@ -81,7 +87,9 @@ npm install
 npm run dev     # watch build
 npm run build   # type-check and bundle to main.js
 npm run lint
+npm run lint:review
 npm test
+npm run test:e2e:fast  # desktop smoke test
 ```
 
 To try a build, symlink `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/batch-export/`. See [AGENTS.md](AGENTS.md) for design notes.

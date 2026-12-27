@@ -75,6 +75,15 @@ export const DEFAULT_SETTINGS: BatchExportSettings = {
 	folderState: {},
 };
 
+const CONTROL_KEYS = [
+	"pageSize", "scalePercent", "fontSizePt", "pageBreakPerNote", "pageNumbers", "hideTags",
+	"outlineDepth", "tocDepth", "renderTimeoutSec", "openAfterExport", "rememberTicks",
+] as const satisfies readonly (keyof BatchExportSettings)[];
+
+export function isControlKey(key: string): key is (typeof CONTROL_KEYS)[number] {
+	return CONTROL_KEYS.some((control) => key === control);
+}
+
 const PAGE_SIZES: readonly PageSize[] = ["A4", "Letter", "A5"];
 
 function num(value: unknown, fallback: number, min: number, max: number): number {
@@ -103,7 +112,7 @@ function strings(value: unknown): string[] {
 }
 
 function mergeFolderState(raw: unknown): Record<string, FolderState> {
-	const out: Record<string, FolderState> = {};
+	const out = Object.create(null) as Record<string, FolderState>;
 	if (!raw || typeof raw !== "object") return out;
 	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
 		if (!value || typeof value !== "object") continue;
@@ -186,7 +195,7 @@ export function mergeSettings(raw: unknown): BatchExportSettings {
 		openAfterExport: bool(r.openAfterExport, d.openAfterExport),
 		rememberTicks: bool(r.rememberTicks, d.rememberTicks),
 		lastSaveDir: typeof r.lastSaveDir === "string" ? r.lastSaveDir : d.lastSaveDir,
-		folderState: mergeFolderState(r.folderState),
+		folderState: mergeFolderState(r.rememberTicks === false ? undefined : r.folderState),
 	};
 }
 

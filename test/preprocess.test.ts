@@ -49,6 +49,15 @@ describe("unfoldCallouts", () => {
 		expect(unfoldCallouts(s)).toBe("~~~ a`b\n> [!a]- keep me\n~~~\n> [!b] change me");
 	});
 
+	it("respects fence depth, list scope and indented code", () => {
+		const source = [
+			"```md", "> ```", "> [!a]- literal", "```",
+			"> > ~~~", "> [!b]- shallower", "    ```", "> [!c]- real",
+			"- ```", "  > [!d]- literal", "  ```", "- > [!e]+ real",
+		].join("\n");
+		expect(unfoldCallouts(source)).toBe(source.replace("[!b]-", "[!b]").replace("[!c]-", "[!c]").replace("[!e]+", "[!e]"));
+	});
+
 	it("keeps CRLF line endings", () => {
 		expect(unfoldCallouts("> [!a]- t\r\n> x\r\n")).toBe("> [!a] t\r\n> x\r\n");
 	});

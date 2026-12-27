@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { alignHeadings, BLOCK_MARKER_RE, blockAnchor, blockMarker, headingAnchor, inToc, isOutlineLevel, normalizeTitle, noteAnchor, outlineTagLevel, repeatsTitle, tocLineLevel } from "../src/render/anchors";
 
+const levels = (...items: number[]) => items.map((level) => ({ level, text: "" }));
+
 describe("anchors", () => {
 	it("builds ids", () => {
 		expect(noteAnchor(3)).toBe("n3");
@@ -51,21 +53,30 @@ describe("anchors", () => {
 	});
 
 	it("outline levels", () => {
+		expect(isOutlineLevel(1, 1)).toBe(false);
+		expect(isOutlineLevel(1, 2)).toBe(true);
 		expect(isOutlineLevel(3, 3)).toBe(true);
 		expect(isOutlineLevel(4, 3)).toBe(false);
 	});
 
 	it("aligns identically when levels agree", () => {
-		expect(alignHeadings([2, 3, 4], [2, 3, 4])).toEqual([0, 1, 2]);
+		expect(alignHeadings(levels(2, 3, 4), levels(2, 3, 4))).toEqual([0, 1, 2]);
 	});
 
 	it("skips extra rendered headings (e.g. inside callouts) by level", () => {
 		// the DOM has an extra h3 (index 1) that the cache does not list
-		expect(alignHeadings([2, 4], [2, 3, 4])).toEqual([0, 2]);
+		expect(alignHeadings(levels(2, 4), levels(2, 3, 4))).toEqual([0, 2]);
 	});
 
 	it("maps to null when a cache heading has no rendered counterpart", () => {
-		expect(alignHeadings([2, 3, 3], [2, 3])).toEqual([0, 1, null]);
+		expect(alignHeadings(levels(2, 3, 3), levels(2, 3))).toEqual([0, 1, null]);
+	});
+
+	it("skips plugin-injected headings and reserves the next named heading", () => {
+		const headings = (...items: string[]) => items.map((text) => ({ level: 2, text }));
+		expect(alignHeadings(headings("Real", "B"), headings("Injected", " REAL  ", "B"))).toEqual([1, 2]);
+		expect(alignHeadings(headings("Lost", "B"), headings("B"))).toEqual([null, 0]);
+		expect(alignHeadings(headings("X $y$"), headings("X y"))).toEqual([0]);
 	});
 
 	it("handles empty input", () => {

@@ -6,7 +6,7 @@
  * (`body > :not(.print) { display: none }`) and open callouts.
  */
 
-import type { BatchExportSettings } from "../settingsModel";
+import { pageContentHeightPx, type BatchExportSettings } from "../settingsModel";
 import { lightScopeProps } from "./lightScope";
 
 export interface PrintContainer {
@@ -23,15 +23,17 @@ const PAGE_WIDTH_MM: Record<BatchExportSettings["pageSize"], number> = {
 
 const CSS_PX_PER_MM = 96 / 25.4;
 
-export function createPrintContainer(settings: BatchExportSettings, scale: number): PrintContainer {
-	const wrap = document.body.createDiv({ cls: ["print", "batch-export-print"] });
+export function createPrintContainer(doc: Document, settings: BatchExportSettings, scale: number): PrintContainer {
+	const wrap = doc.createElement("div");
+	wrap.classList.add("print", "batch-export-print");
 	const contentMm = PAGE_WIDTH_MM[settings.pageSize] - settings.marginsMm.left - settings.marginsMm.right;
 	// Same CSS width on screen and on paper, so math, diagrams and wrapping lay
 	// out identically in both. At scale 0.8 a page holds 1/0.8 more CSS pixels.
 	// The light-theme variables make everything else light, even while
 	// Obsidian is in dark mode.
 	const props: Record<string, string> = {
-		...lightScopeProps(),
+		...lightScopeProps(doc.body),
+		"--be-page-height": `${pageContentHeightPx(settings.pageSize, settings.marginsMm, scale)}px`,
 		"--be-page-width": `${Math.round((contentMm * CSS_PX_PER_MM) / scale)}px`,
 	};
 	if (settings.fontSizePt > 0) {
@@ -47,6 +49,8 @@ export function createPrintContainer(settings: BatchExportSettings, scale: numbe
 	// Light diagrams even while Obsidian is in dark mode (obsidian-tikz >= 1.2.0).
 	root.setAttribute("data-tikz-theme", "light");
 
+	// No partial print tree survives a theme or setup failure.
+	doc.body.appendChild(wrap);
 	return {
 		wrap,
 		root,

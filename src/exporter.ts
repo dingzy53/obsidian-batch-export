@@ -8,6 +8,8 @@ import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Component, finishRenderMath } from "obsidian";
+import { bounded, CancelledError, DeadlineError } from "./cancel";
+export { CancelledError } from "./cancel";
 import type { App, TFile } from "obsidian";
 import { createPrintContainer, type PrintContainer } from "./render/container";
 import { keepShortCallouts } from "./render/keepCallouts";
@@ -17,6 +19,7 @@ import { renderNotes, type NoteToRender } from "./render/renderNotes";
 import { settle } from "./render/settle";
 import { buildToc, currentNumbers, fillPageNumbers } from "./render/toc";
 import { fixNamedDests, type DestGeometry } from "./pdf/fixDests";
+import { publishPdf, appendScratchUpdate } from "./pdf/publish";
 import { readPdfPages } from "./pdf/pages";
 import { printToPdf, withLightWindowBackground } from "./pdf/print";
 import { pageContentHeightPx, resolveScale, type BatchExportSettings } from "./settingsModel";
@@ -41,9 +44,11 @@ export interface ExportResult {
 	embedsPending: number;
 	tikzPending: number;
 	timedOut: boolean;
+	renderFailed: boolean;
 	tikzApiMissing: boolean;
 	deadLinks: number;
 	unalignedHeadings: number;
+	unresolvedHeadings: number;
 	unresolvedBlocks: number;
 	/** The named destinations could not be corrected (see `pdf/fixDests.ts`). */
 	destsUnfixed: boolean;
@@ -51,14 +56,8 @@ export interface ExportResult {
 }
 
 export interface Reporter {
-	cancelled: boolean;
+	signal: AbortSignal;
 	set(text: string): void;
-}
-
-export class CancelledError extends Error {
-	constructor() {
-		super("Export canceled");
-	}
 }
 
 const MAX_PRINT_PASSES = 3;
@@ -66,16 +65,12 @@ const PT_PER_MM = 72 / 25.4;
 /** finishRenderMath only flushes a stylesheet; never wait longer than this. */
 const LINK_MATH_TIMEOUT_MS = 10_000;
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
 /** Corrects the named destinations in place. False when the file could not be patched. */
 async function correctDestinations(file: string, geometry: DestGeometry): Promise<boolean> {
 	try {
 		const result = fixNamedDests(await fsp.readFile(file), geometry);
-		if (result.pdf) await fsp.writeFile(file, result.pdf);
-		return result.pdf !== null || result.reason === "no-dests";
+		if (result.update) await appendScratchUpdate(file, result.update);
+		return result.update !== null || result.reason === "no-dests";
 	} catch (error) {
 		console.error("[batch-export] Could not correct link targets.", error);
 		return false;
@@ -88,25 +83,32 @@ export async function runExport(
 	request: ExportRequest,
 	reporter: Reporter,
 ): Promise<ExportResult> {
-	const obsidianPdf = (app.vault as unknown as { getConfig(key: string): unknown }).getConfig("pdfExportSettings") as
+	if (reporter.signal.aborted) throw new CancelledError();
+	const obsidianPdf = (app.vault as unknown as { getConfig?(key: string): unknown }).getConfig?.("pdfExportSettings") as
 		| { downscalePercent?: unknown }
 		| undefined;
 	const scale = resolveScale(settings.scalePercent, obsidianPdf?.downscalePercent);
 	// These two can fail, so they run before anything that needs cleaning up.
 	await fsp.mkdir(path.dirname(request.outPath), { recursive: true });
 	const scratch = await fsp.mkdtemp(path.join(os.tmpdir(), "batch-export-"));
-	const previousTitle = document.title;
+	// Electron sends print-to-pdf from the main renderer even if the
+	// checklist was opened in a pop-out. Use the same document throughout.
+	const doc = app.workspace.rootSplit.doc;
+	const previousTitle = doc.title;
+	const win = app.workspace.rootSplit.win;
+	const timeoutMs = settings.renderTimeoutSec * 1000;
 	const component = new Component();
 	let container: PrintContainer | undefined;
 	const check = (): void => {
-		if (reporter.cancelled) throw new CancelledError();
+		if (reporter.signal.aborted) throw new CancelledError();
 	};
 
 	try {
+		check();
 		component.load();
-		container = createPrintContainer(settings, scale);
-		document.body.addClass("batch-export-printing");
-		document.documentElement.addClass("batch-export-printing");
+		container = createPrintContainer(doc, settings, scale);
+		doc.body.addClass("batch-export-printing");
+		doc.documentElement.addClass("batch-export-printing");
 
 		const toRender: NoteToRender[] = [
 			...request.notes.map((n) => ({ ...n, appendix: false })),
@@ -119,20 +121,27 @@ export async function runExport(
 			container.root,
 			component,
 			toRender,
-			(done, total, title) => reporter.set(`Rendering ${done + 1}/${total}: ${title}`),
-			() => reporter.cancelled,
+			(done, total, title) => reporter.set(done === total ? "Rendered notes" : `Rendering ${done + 1}/${total}: ${title}`),
+			reporter.signal,
+			timeoutMs,
 		);
 		check();
 
 		reporter.set("Waiting for math, diagrams and embeds…");
-		const settled = await settle(app, container.root, settings.renderTimeoutSec * 1000, () => reporter.cancelled);
+		const settled = await settle(app, container.root, timeoutMs, reporter.signal);
 		check();
 
 		// After settle, so links inside late embeds are included; before
 		// post-processing, so dead links, the TOC and the accessibility pruning
 		// all see the rendered math.
 		if (renderLinkMath(container.root) > 0) {
-			await Promise.race([finishRenderMath(), sleep(LINK_MATH_TIMEOUT_MS)]);
+			try {
+				await bounded(() => finishRenderMath(), Date.now() + LINK_MATH_TIMEOUT_MS, reporter.signal, win);
+			} catch (error) {
+				if (error instanceof CancelledError) throw error;
+				if (error instanceof DeadlineError) settled.timedOut = true;
+				else settled.renderFailed = true;
+			}
 			check();
 		}
 
@@ -146,20 +155,30 @@ export async function runExport(
 			.filter((e) => e.count > 0);
 
 		// Chromium takes the PDF /Title from the page title.
-		document.title = request.title;
+		doc.title = request.title;
 
 		const printBase = {
 			pageSize: settings.pageSize,
 			marginsMm: settings.marginsMm,
 			pageNumbers: settings.pageNumbers,
 			scale,
-			timeoutMs: settings.renderTimeoutSec * 1000,
+			timeoutMs,
+			signal: reporter.signal,
 		};
 		let pages = 0;
 		let stable = true;
 		const tmpPdf = path.join(scratch, "pass.pdf");
-		const finalTmp = `${request.outPath}.part`;
+		const finalTmp = path.join(scratch, "final.pdf");
 
+		const readPages = async (file: string, targets?: Iterable<string>) => {
+			const controller = new AbortController();
+			try {
+				return await bounded(() => readPdfPages(file, controller.signal, targets), Date.now() + timeoutMs, reporter.signal, win);
+			} finally {
+				// Also release the pdf.js worker when the deadline wins the race.
+				controller.abort();
+			}
+		};
 		await withLightWindowBackground(async () => {
 			if (toc) {
 				stable = false;
@@ -171,10 +190,10 @@ export async function runExport(
 						...printBase,
 					});
 					check();
-					const found = await readPdfPages(tmpPdf);
+					const before = currentNumbers(toc);
+					const found = await readPages(tmpPdf, before.keys());
 					check();
 					pages = found.pageCount;
-					const before = currentNumbers(toc);
 					fillPageNumbers(toc, found.pageOf);
 					const after = currentNumbers(toc);
 					stable = [...after].every(([id, text]) => before.get(id) === text);
@@ -194,6 +213,8 @@ export async function runExport(
 						...printBase,
 					});
 					check();
+					pages = (await readPages(finalTmp)).pageCount;
+					check();
 				}
 			} else {
 				check();
@@ -203,7 +224,7 @@ export async function runExport(
 					...printBase,
 				});
 				check();
-				pages = (await readPdfPages(finalTmp)).pageCount;
+				pages = (await readPages(finalTmp)).pageCount;
 				check();
 			}
 		});
@@ -216,7 +237,7 @@ export async function runExport(
 			marginLeftPt: settings.marginsMm.left * PT_PER_MM,
 		});
 		check();
-		await fsp.rename(finalTmp, request.outPath);
+		await publishPdf(finalTmp, request.outPath, check);
 
 		return {
 			outPath: request.outPath,
@@ -226,21 +247,28 @@ export async function runExport(
 			tikzErrors,
 			embedsPending: settled.embedsPending,
 			tikzPending: settled.tikzPending,
-			timedOut: settled.timedOut,
+			timedOut: settled.timedOut || rendered.some((note) => note.timedOut),
+			renderFailed: settled.renderFailed,
 			tikzApiMissing: settled.tikzApiMissing,
 			deadLinks: stats.deadLinks,
 			unalignedHeadings: stats.unalignedHeadings,
+			unresolvedHeadings: stats.unresolvedHeadings,
 			unresolvedBlocks: stats.unresolvedBlocks,
 			destsUnfixed: !destsFixed,
 			tocUnstable: toc !== null && !stable,
 		};
 	} finally {
-		document.title = previousTitle;
-		document.body.removeClass("batch-export-printing");
-		document.documentElement.removeClass("batch-export-printing");
-		container?.dispose();
-		component.unload();
-		await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
-		await fsp.rm(`${request.outPath}.part`, { force: true }).catch(() => undefined);
+		doc.title = previousTitle;
+		doc.body.removeClass("batch-export-printing");
+		doc.documentElement.removeClass("batch-export-printing");
+		try {
+			container?.dispose();
+		} finally {
+			try {
+				component.unload();
+			} finally {
+				await fsp.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+			}
+		}
 	}
 }

@@ -1,7 +1,7 @@
 import { PluginSettingTab } from "obsidian";
 import type { App, Setting, SettingDefinitionItem } from "obsidian";
 import type BatchExportPlugin from "./main";
-import { tocDepthLabel } from "./settingsModel";
+import { isControlKey, mergeSettings, tocDepthLabel } from "./settingsModel";
 
 /** Range check for a number control. The returned message is shown below the setting. */
 function range(min: number, max: number, allowZero = false): (v: number) => string | void {
@@ -11,8 +11,6 @@ function range(min: number, max: number, allowZero = false): (v: number) => stri
 		}
 	};
 }
-
-const INTEGER_KEYS = new Set(["scalePercent", "renderTimeoutSec"]);
 
 export class BatchExportSettingTab extends PluginSettingTab {
 	constructor(
@@ -96,23 +94,18 @@ export class BatchExportSettingTab extends PluginSettingTab {
 		];
 	}
 
-	// Keys are dot paths into the settings (`marginsMm.left`). The TOC
-	// dropdown works on strings while the setting is a number.
 	getControlValue(key: string): unknown {
-		const [head, tail] = key.split(".");
-		const s = this.plugin.settings as unknown as Record<string, unknown>;
-		const value = tail === undefined ? s[head] : (s[head] as Record<string, unknown>)[tail];
+		if (!isControlKey(key)) return undefined;
+		const value = this.plugin.settings[key];
 		return key === "tocDepth" ? String(value) : value;
 	}
 
 	async setControlValue(key: string, value: unknown): Promise<void> {
-		let v = value;
-		if (key === "tocDepth") v = Number(value);
-		else if (INTEGER_KEYS.has(key) && typeof value === "number") v = Math.round(value);
-		const [head, tail] = key.split(".");
-		const s = this.plugin.settings as unknown as Record<string, unknown>;
-		if (tail === undefined) s[head] = v;
-		else (s[head] as Record<string, unknown>)[tail] = v;
+		if (!isControlKey(key)) return;
+		this.plugin.settings = mergeSettings({
+			...this.plugin.settings,
+			[key]: key === "tocDepth" ? Number(value) : value,
+		});
 		await this.plugin.saveSettings();
 	}
 
@@ -121,6 +114,17 @@ export class BatchExportSettingTab extends PluginSettingTab {
 		const errorEl = setting.settingEl.createDiv({ cls: "be-setting-error" });
 
 		const inputs: HTMLInputElement[] = [];
+		const win = grid.win;
+		let pending: number | undefined;
+		const flush = () => {
+			if (pending === undefined) return;
+			win.clearTimeout(pending);
+			pending = undefined;
+			void this.plugin.saveSettings().catch(() => {
+				errorEl.setText("Could not save margins.");
+				errorEl.addClass("is-visible");
+			});
+		};
 		const refreshError = (): void => {
 			for (const input of inputs) {
 				const parsed = Number(input.value);
@@ -153,13 +157,16 @@ export class BatchExportSettingTab extends PluginSettingTab {
 				const parsed = Number(input.value);
 				if (input.value.trim() !== "" && Number.isFinite(parsed) && parsed >= 0 && parsed <= 60) {
 					this.plugin.settings.marginsMm[side] = parsed;
-					void this.plugin.saveSettings();
+					win.clearTimeout(pending);
+					pending = win.setTimeout(flush, 300);
 				}
 			});
+			input.addEventListener("change", flush);
 			inputs.push(input);
 		}
 
 		return () => {
+			flush();
 			grid.remove();
 			errorEl.remove();
 		};

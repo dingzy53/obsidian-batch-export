@@ -5,6 +5,7 @@
 
 import { getFrontMatterInfo, MarkdownRenderer } from "obsidian";
 import type { App, Component, TFile } from "obsidian";
+import { bounded, CancelledError, DeadlineError } from "../cancel";
 import { noteAnchor } from "./anchors";
 import { markBlockIds, stripFrontmatter, unfoldCallouts, type BlockRef } from "./preprocess";
 
@@ -20,6 +21,7 @@ export interface RenderedNote extends NoteToRender {
 	section: HTMLElement;
 	/** Block ids whose `^id` token was replaced by a marker before rendering. */
 	markedBlocks: string[];
+	timedOut?: boolean;
 }
 
 export const APPENDIX_ANCHOR = "appendix";
@@ -34,13 +36,14 @@ export async function renderNotes(
 	component: Component,
 	notes: NoteToRender[],
 	progress: RenderProgress,
-	isCancelled: () => boolean,
+	signal: AbortSignal,
+	timeoutMs: number,
 ): Promise<RenderedNote[]> {
 	const rendered: RenderedNote[] = [];
 	let appendixHeaderDone = false;
 
 	for (let i = 0; i < notes.length; i++) {
-		if (isCancelled()) break;
+		if (signal.aborted) throw new CancelledError();
 		const note = notes[i];
 		progress(i, notes.length, note.title);
 
@@ -50,7 +53,8 @@ export async function renderNotes(
 			header.createEl("h1", { cls: "be-note-title", text: "Appendix", attr: { id: APPENDIX_ANCHOR } });
 		}
 
-		const raw = await app.vault.cachedRead(note.file);
+		const win = root.ownerDocument.defaultView ?? window;
+		const raw = await bounded(() => app.vault.cachedRead(note.file), Date.now() + timeoutMs, signal, win);
 		const { contentStart } = getFrontMatterInfo(raw);
 		// Markers go in first: the cache offsets refer to the raw file, and
 		// unfolding callouts shifts them.
@@ -68,9 +72,19 @@ export async function renderNotes(
 			attr: { id: noteAnchor(i) },
 		});
 		const body = section.createDiv({ cls: "be-note-body" });
-		await MarkdownRenderer.render(app, markdown, body, note.file.path, component);
-
-		rendered.push({ ...note, index: i, section, markedBlocks: marked });
+		let timedOut = false;
+		try {
+			await bounded(() => MarkdownRenderer.render(app, markdown, body, note.file.path, component), Date.now() + timeoutMs, signal, win);
+		} catch (error) {
+			if (!(error instanceof DeadlineError)) throw error;
+			// Detach the unfinished tree so late writes cannot alter pagination.
+			// Preserve the source text if rendering never produced any content.
+			timedOut = true;
+			const copy = body.cloneNode(true) as HTMLElement;
+			if (!copy.hasChildNodes()) copy.createEl("pre", { text: markdown });
+			body.replaceWith(copy);
+		}
+		rendered.push({ ...note, index: i, section, markedBlocks: marked, timedOut });
 	}
 	progress(notes.length, notes.length, "");
 	return rendered;
